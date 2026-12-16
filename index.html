@@ -10,9 +10,9 @@
   <style>
     :root {
       --bg: #06080f;
-      --surface: rgba(15, 20, 32, 0.84);
-      --surface-elevated: rgba(22, 29, 46, 0.90);
-      --surface-disabled: rgba(10, 13, 22, 0.50);
+      --surface: #0f1420;
+      --surface-elevated: #161d2e;
+      --surface-disabled: #0a0d16;
       --border: rgba(255, 255, 255, 0.08);
       --border-strong: rgba(255, 255, 255, 0.16);
       --text: #f1f5f9;
@@ -26,7 +26,6 @@
       --cal-rgb: 255, 170, 106;
       --active-rgb: 255, 198, 138;
       --bri-pct: 65;
-      --bri-glow: 0.14;
       --radius: 20px;
       --radius-sm: 12px;
       --extra-safe-top: 0px;
@@ -56,18 +55,6 @@
       position: relative;
     }
 
-    body::before {
-      content: "";
-      position: fixed;
-      inset: 0;
-      pointer-events: none;
-      background:
-        radial-gradient(circle at 18% 0%, rgba(var(--active-rgb), var(--bri-glow)), transparent 54%),
-        radial-gradient(circle at 86% 95%, rgba(var(--active-rgb), calc(var(--bri-glow) * 0.55)), transparent 50%);
-      transition: background 0.35s ease;
-      z-index: 0;
-    }
-
     /* ============ STICKY HEADER ============ */
     header {
       position: sticky;
@@ -78,9 +65,7 @@
       padding-right: max(env(safe-area-inset-right, 0px), 16px);
       padding-bottom: 10px;
       padding-left: max(env(safe-area-inset-left, 0px), 16px);
-      background: rgba(6, 8, 15, 0.84);
-      backdrop-filter: blur(20px);
-      -webkit-backdrop-filter: blur(20px);
+      background: #06080f;
       border-bottom: 1px solid var(--border);
     }
 
@@ -273,16 +258,14 @@
     /* ============ CARDS ============ */
     .card {
       background: var(--surface);
-      backdrop-filter: blur(18px);
-      -webkit-backdrop-filter: blur(18px);
       border: 1px solid var(--border);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 12px 32px rgba(0, 0, 0, 0.38);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
       border-radius: var(--radius);
       padding: 16px;
       display: flex;
       flex-direction: column;
       min-width: 0;
-      transition: opacity 0.24s ease, filter 0.24s ease, border-color 0.24s ease, background 0.24s ease;
+      transition: opacity 0.24s ease, border-color 0.24s ease, background 0.24s ease;
     }
 
     .card-head {
@@ -980,9 +963,7 @@
       position: fixed;
       inset: 0;
       z-index: 110;
-      background: rgba(2, 4, 8, 0.8);
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
+      background: rgba(2, 4, 8, 0.86);
       display: none;
       align-items: center;
       justify-content: center;
@@ -1085,9 +1066,7 @@
       position: fixed;
       inset: 0;
       z-index: 100;
-      background: radial-gradient(circle at 50% 25%, rgba(239, 68, 68, 0.14) 0%, rgba(5, 7, 13, 0.96) 62%);
-      backdrop-filter: blur(14px);
-      -webkit-backdrop-filter: blur(14px);
+      background: rgba(6, 8, 15, 0.96);
       display: none;
       align-items: center;
       justify-content: center;
@@ -1238,7 +1217,7 @@
         <input id="inTransSec" type="number" min="0.2" max="3" step="0.1" />
       </div>
       <div class="field">
-        <label for="inMaxPwr">Max áramkorlát (mA)</label>
+        <label id="lblMaxPwr" for="inMaxPwr">Max áramkorlát (mA)</label>
         <input id="inMaxPwr" type="number" min="500" max="5000" step="50" value="1500" />
       </div>
       <div class="mqtt-section">
@@ -1632,6 +1611,7 @@
     let mqttConnected = false;
     let mqttLibPromise = null;
     let mqttStatusText = '';
+    let pendingMqttCfgSync = false;
     let wledWs = null;
     let wledWsTimer = null;
     let wledOnline = false;
@@ -1764,6 +1744,18 @@
 
     async function saveRemoteCfgNow() {
       persistLocalCfg();
+      if (isMqttMode) {
+        if (mqttClient && mqttConnected && cfg.mqttTopic) {
+          try {
+            mqttClient.publish(
+              `${cfg.mqttTopic}/panel_cfg`,
+              JSON.stringify({ transitionSec: cfg.transitionSec, customSwatches: cfg.customSwatches }),
+              { qos: 0, retain: true }
+            );
+          } catch {}
+        }
+        return;
+      }
       if (!isProxyMode) return;
       const bodyStr = JSON.stringify({
         transitionSec: cfg.transitionSec,
@@ -1792,8 +1784,6 @@
         : `${targetRgb[0]}, ${targetRgb[1]}, ${targetRgb[2]}`;
       document.documentElement.style.setProperty('--active-rgb', activeRgbStr);
       document.documentElement.style.setProperty('--bri-pct', String(pct));
-      const glow = isSystemOn && pct > 0 ? (0.04 + (pct / 100) * 0.16).toFixed(3) : '0';
-      document.documentElement.style.setProperty('--bri-glow', glow);
     }
 
     function updateBriUI(pct, animate = false) {
@@ -1838,9 +1828,11 @@
 
     function updateModeStatusLabels() {
       const hypWaiting = hypWaitForImage || (activeMode === 'hyperion' && isSystemOn && !wledLive && !(hypHasActiveSource && hypHasRealImage));
-      const hypTag = (activeMode !== 'hyperion' && !hypWaitForImage)
-        ? 'Inaktív'
-        : (!hypOnline ? 'TV offline' : (hypWaiting ? 'Várakozás TV képre...' : 'Aktív'));
+      const hypTag = isMqttMode
+        ? 'Csak helyi Wi-Fi-n'
+        : ((activeMode !== 'hyperion' && !hypWaitForImage)
+          ? 'Inaktív'
+          : (!hypOnline ? 'TV offline' : (hypWaiting ? 'Várakozás TV képre...' : 'Aktív')));
 
       setCardDisabled('cardHyperion', 'bodyHyperion', 'tagHyperion', activeMode !== 'hyperion' && !hypWaitForImage, hypTag);
       setCardDisabled('cardWled', 'bodyWled', 'tagWled', activeMode === 'hyperion');
@@ -1876,6 +1868,8 @@
       $('inMqttPass').value = cfg.mqttPass;
       $('linkHypFull').href = `http://${cfg.hypIp}:${cfg.hypPort}`;
       $('linkWledFull').href = '/';
+      $('inMaxPwr').disabled = isMqttMode;
+      $('lblMaxPwr').textContent = isMqttMode ? 'Max áramkorlát (mA) — csak helyi Wi-Fi-n' : 'Max áramkorlát (mA)';
       if (isMqttMode) {
         $('lanSettingsFields').style.display = 'none';
         $('lanLinksRow').style.display = 'none';
@@ -2690,9 +2684,14 @@
           if (mqttClient !== client) return;
           mqttConnected = true;
           mqttStatusText = 'MQTT csatlakozva, várakozás ESP32-re...';
-          client.subscribe([`${topic}/status`, `${topic}/v`, `${topic}/g`, `${topic}/c`], err => {
+          client.subscribe([`${topic}/status`, `${topic}/v`, `${topic}/g`, `${topic}/c`, `${topic}/panel_cfg`], err => {
             if (!err) {
               publishWledMqtt({ v: true });
+              if (pendingMqttCfgSync) {
+                pendingMqttCfgSync = false;
+                syncTransitionToWled(cfg.transitionSec);
+                saveRemoteCfgNow();
+              }
             }
           });
           setTimeout(() => {
@@ -2770,6 +2769,24 @@
                 info: { live: false, leds: { pwr: 0 } }
               });
             }
+            return;
+          }
+
+          if (msgTopic === `${topic}/panel_cfg`) {
+            try {
+              const data = JSON.parse(payload);
+              if (data && typeof data === 'object') {
+                const patch = {};
+                if (data.transitionSec != null) patch.transitionSec = data.transitionSec;
+                if (Array.isArray(data.customSwatches)) patch.customSwatches = data.customSwatches;
+                if (Object.keys(patch).length > 0) {
+                  cfg = sanitizeCfg({ ...cfg, ...patch });
+                  persistLocalCfg();
+                  syncSettingsAndCalUI();
+                  renderSwatches();
+                }
+              }
+            } catch {}
           }
         });
 
@@ -3438,17 +3455,22 @@
       const nextMqttSig = `${cfg.mqttEnabled}|${cfg.mqttWsUrl}|${cfg.mqttTopic}|${cfg.mqttUser}|${cfg.mqttPass}`;
 
       syncSettingsAndCalUI();
-      syncTransitionToWled(cfg.transitionSec);
-      scheduleRemoteCfgSave();
       closeSettings();
 
       if (cfg.mqttEnabled && (shouldUseMqttMode() || isMqttMode || (!wledOnline && wledChecked))) {
         if (nextMqttSig !== prevMqttSig || !mqttConnected) {
+          pendingMqttCfgSync = true;
           await connectWledMqtt();
+        } else {
+          syncTransitionToWled(cfg.transitionSec);
+          await saveRemoteCfgNow();
         }
         showToast('MQTT beállítások mentve');
         return;
       }
+
+      syncTransitionToWled(cfg.transitionSec);
+      scheduleRemoteCfgSave();
 
       if (!cfg.mqttEnabled && isMqttMode) {
         disconnectWledMqtt();
