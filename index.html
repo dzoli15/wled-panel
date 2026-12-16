@@ -1613,6 +1613,7 @@
     let mqttLibPromise = null;
     let mqttStatusText = '';
     let pendingMqttCfgSync = false;
+    let hypMqttStatus = '';
     let wledWs = null;
     let wledWsTimer = null;
     let wledOnline = false;
@@ -2505,6 +2506,8 @@
         if (hypOnline && hypComps.LEDDEVICE && hypHasActiveSource) {
           isSystemOn = true;
           renderPowerBtn();
+          masterBriPct = hypBri;
+          updateBriUI(hypBri, false);
           updateModeStatusLabels();
           return;
         }
@@ -2790,6 +2793,7 @@
       mqttStatusText = 'MQTT: Kapcsolódás...';
       wledOnline = false;
       wledChecked = false;
+      hypMqttStatus = '';
       evaluateOfflineOverlay();
       disconnectWledMqtt();
 
@@ -2921,6 +2925,7 @@
           if (msgTopic === `${topic}/hyp/status`) {
             const st = payload.trim().toLowerCase();
             hypChecked = true;
+            hypMqttStatus = st;
             if (st === 'online') {
               hypOnline = true;
               setPillStatus('hypPill', wledLive ? 'live' : 'ok');
@@ -2930,12 +2935,18 @@
               hypHasActiveSource = false;
               setPillStatus('hypPill', 'warn');
               renderHypSwitches();
+              if (activeMode === 'hyperion' && !manualOff && wledOnline) {
+                applyModeUI('wled', true);
+                saveUnifiedState({ mode: 'wled' });
+                publishWledMqtt({ v: true });
+              }
             }
             updateModeStatusLabels();
             return;
           }
 
           if (msgTopic === `${topic}/hyp/state`) {
+            if (hypMqttStatus === 'offline') return;
             try {
               const st = JSON.parse(payload);
               if (st && typeof st === 'object') {
@@ -2953,12 +2964,22 @@
                 if (st.brightness != null) {
                   const hb = Math.max(0, Math.min(100, Math.round(Number(st.brightness))));
                   hypBri = hb;
-                  if ((activeMode === 'hyperion' || wledLive) && activePointerLocks === 0 && Date.now() >= ignoreIncomingUntil) {
-                    masterBriPct = hb;
-                    lastWledBriPct = hb;
-                    cfg.lastBriPct = hb;
-                    saveUnifiedState({ masterBriPct: hb });
-                    if (isSystemOn) updateBriUI(hb, false);
+                  if (activePointerLocks === 0 && Date.now() >= ignoreIncomingUntil) {
+                    if (hypComps.LEDDEVICE && hypHasActiveSource && !manualOff) {
+                      isSystemOn = true;
+                      renderPowerBtn();
+                      if (activeMode !== 'hyperion') {
+                        applyModeUI('hyperion', true);
+                        saveUnifiedState({ mode: 'hyperion', masterBriPct: hb });
+                      }
+                    }
+                    if (activeMode === 'hyperion' || wledLive || (hypComps.LEDDEVICE && hypHasActiveSource)) {
+                      masterBriPct = hb;
+                      lastWledBriPct = hb;
+                      cfg.lastBriPct = hb;
+                      saveUnifiedState({ masterBriPct: hb });
+                      if (isSystemOn) updateBriUI(hb, false);
+                    }
                   }
                 }
                 setPillStatus('hypPill', wledLive ? 'live' : 'ok');
