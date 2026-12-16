@@ -1,0 +1,3677 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#06080f" />
+  <title>Ambient LED Vezérlő</title>
+  <style>
+    :root {
+      --bg: #06080f;
+      --surface: rgba(15, 20, 32, 0.84);
+      --surface-elevated: rgba(22, 29, 46, 0.90);
+      --surface-disabled: rgba(10, 13, 22, 0.50);
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --text: #f1f5f9;
+      --text-soft: #cbd5e1;
+      --muted: #64748b;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --blue: #38bdf8;
+      --cur-rgb: 255, 198, 138;
+      --cal-rgb: 255, 170, 106;
+      --active-rgb: 255, 198, 138;
+      --bri-pct: 65;
+      --bri-glow: 0.14;
+      --radius: 20px;
+      --radius-sm: 12px;
+      --extra-safe-top: 0px;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      min-height: 100dvh;
+      overflow-x: hidden;
+      overflow-y: auto;
+      background-color: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, Inter, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background:
+        radial-gradient(circle at 18% 0%, rgba(var(--active-rgb), var(--bri-glow)), transparent 54%),
+        radial-gradient(circle at 86% 95%, rgba(var(--active-rgb), calc(var(--bri-glow) * 0.55)), transparent 50%);
+      transition: background 0.35s ease;
+      z-index: 0;
+    }
+
+    /* ============ STICKY HEADER ============ */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      width: 100%;
+      padding-top: calc(env(safe-area-inset-top, 0px) + var(--extra-safe-top) + 10px);
+      padding-right: max(env(safe-area-inset-right, 0px), 16px);
+      padding-bottom: 10px;
+      padding-left: max(env(safe-area-inset-left, 0px), 16px);
+      background: rgba(6, 8, 15, 0.84);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .header-inner {
+      width: 100%;
+      max-width: 1120px;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .brand-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .brand-title {
+      display: none;
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      color: var(--text);
+      white-space: nowrap;
+    }
+
+    .mode-segment {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--border);
+      min-width: 0;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 36px;
+      padding: 0 14px;
+      border-radius: 999px;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--muted);
+      cursor: pointer;
+      transition: all 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+      user-select: none;
+      white-space: nowrap;
+    }
+
+    .pill .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--muted);
+      flex-shrink: 0;
+      transition: background 0.2s, box-shadow 0.2s;
+    }
+
+    .pill.ok .dot { background: var(--green); box-shadow: 0 0 8px rgba(16, 185, 129, 0.8); }
+    .pill.live .dot { background: var(--blue); box-shadow: 0 0 8px rgba(56, 189, 248, 0.9); }
+    .pill.warn .dot { background: var(--amber); box-shadow: 0 0 8px rgba(245, 158, 11, 0.7); }
+    .pill.err .dot { background: var(--red); }
+
+    .pill.selected {
+      color: #ffffff;
+      background: rgba(255, 255, 255, 0.11);
+      border-color: rgba(255, 255, 255, 0.16);
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .power-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 44px;
+      padding: 0 16px;
+      border-radius: 999px;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      cursor: pointer;
+      border: 1px solid var(--border);
+      transition: all 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+      user-select: none;
+      white-space: nowrap;
+    }
+
+    .power-btn svg {
+      width: 15px;
+      height: 15px;
+      flex-shrink: 0;
+    }
+
+    .power-btn.is-on {
+      background: rgba(16, 185, 129, 0.18);
+      border-color: rgba(16, 185, 129, 0.5);
+      color: #d1fae5;
+      box-shadow: 0 0 18px rgba(16, 185, 129, 0.18);
+    }
+
+    .power-btn.is-off {
+      background: rgba(239, 68, 68, 0.12);
+      border-color: rgba(239, 68, 68, 0.38);
+      color: #fca5a5;
+    }
+
+    .power-btn:active { transform: scale(0.96); }
+
+    .icon-btn {
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.04);
+      color: #94a3b8;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.18s ease;
+      flex-shrink: 0;
+      padding: 0;
+    }
+
+    .icon-btn svg {
+      width: 18px;
+      height: 18px;
+    }
+
+    .icon-btn:hover, .icon-btn.active {
+      background: rgba(255, 255, 255, 0.1);
+      border-color: var(--border-strong);
+      color: #fff;
+    }
+
+    /* ============ MAIN RESPONSIVE GRID ============ */
+    main {
+      position: relative;
+      z-index: 1;
+      width: 100%;
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 16px max(env(safe-area-inset-right, 0px), 16px) max(env(safe-area-inset-bottom, 0px), 28px) max(env(safe-area-inset-left, 0px), 16px);
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 14px;
+      align-items: start;
+    }
+
+    .left-col, .right-col {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      min-width: 0;
+    }
+
+    @media (min-width: 840px) {
+      .brand-title {
+        display: inline-block;
+      }
+      main {
+        padding-top: 22px;
+        padding-bottom: 36px;
+        grid-template-columns: 380px minmax(0, 1fr);
+        gap: 18px;
+      }
+    }
+
+    /* ============ CARDS ============ */
+    .card {
+      background: var(--surface);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid var(--border);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 12px 32px rgba(0, 0, 0, 0.38);
+      border-radius: var(--radius);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      transition: opacity 0.24s ease, filter 0.24s ease, border-color 0.24s ease, background 0.24s ease;
+    }
+
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 14px;
+      min-width: 0;
+    }
+
+    .card-title {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--text-soft);
+      margin: 0;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      white-space: nowrap;
+    }
+
+    .card-title svg {
+      width: 15px;
+      height: 15px;
+      color: #cbd5e1;
+      opacity: 0.9;
+      flex-shrink: 0;
+    }
+
+    .mode-card.is-active {
+      border-color: rgba(var(--active-rgb), 0.34);
+    }
+
+    .mode-card.is-disabled {
+      opacity: 0.42;
+      filter: grayscale(0.85);
+      background: var(--surface-disabled);
+      border-color: rgba(255, 255, 255, 0.04);
+      box-shadow: none;
+    }
+
+    .mode-card.is-disabled .card-body {
+      pointer-events: none;
+      user-select: none;
+    }
+
+    .state-tag {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      padding: 4px 10px;
+      border-radius: 999px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .mode-card.is-active .state-tag {
+      background: rgba(var(--active-rgb), 0.16);
+      color: #f8fafc;
+      border: 1px solid rgba(var(--active-rgb), 0.4);
+    }
+
+    .mode-card.is-disabled .state-tag {
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--muted);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+    }
+
+    .state-tag.waiting {
+      background: rgba(245, 158, 11, 0.16) !important;
+      color: #fde68a !important;
+      border-color: rgba(245, 158, 11, 0.45) !important;
+    }
+
+    /* ============ BRIGHTNESS CARD ============ */
+    .bri-val-big {
+      font-size: 20px;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      color: #ffffff;
+      letter-spacing: -0.02em;
+    }
+
+    .bri-slider-shell {
+      position: relative;
+      height: 44px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      overflow: hidden;
+      touch-action: none;
+    }
+
+    .bri-fill {
+      position: absolute;
+      inset: 0 auto 0 0;
+      width: calc(var(--bri-pct) * 1%);
+      min-width: 0;
+      border-radius: 999px;
+      background: linear-gradient(90deg,
+        rgba(var(--active-rgb), 0.36) 0%,
+        rgba(var(--active-rgb), 0.92) 78%,
+        rgba(255, 255, 255, 0.95) 100%);
+      box-shadow: 0 0 24px rgba(var(--active-rgb), calc(var(--bri-pct) / 210));
+      pointer-events: none;
+      will-change: width;
+    }
+
+    .bri-slider-shell.is-animating .bri-fill {
+      transition: width 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .bri-fill::after {
+      content: "";
+      position: absolute;
+      right: 8px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 4px;
+      height: 16px;
+      border-radius: 999px;
+      background: rgba(4, 6, 10, 0.6);
+      opacity: clamp(0, calc((var(--bri-pct) - 5) / 5), 1);
+    }
+
+    .bri-range-native {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      opacity: 0;
+      cursor: pointer;
+      z-index: 2;
+      -webkit-appearance: none;
+      appearance: none;
+    }
+
+    .bri-quick-btns {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 8px;
+      margin-top: 12px;
+    }
+
+    .pct-btn {
+      min-height: 44px;
+      padding: 0 4px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.03);
+      color: var(--text-soft);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+
+    .pct-btn:hover {
+      background: rgba(255, 255, 255, 0.08);
+      color: #ffffff;
+    }
+
+    .pct-btn.active {
+      background: rgba(var(--active-rgb), 0.20);
+      border-color: rgba(var(--active-rgb), 0.55);
+      color: #ffffff;
+    }
+
+    .bri-meta {
+      margin-top: 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    /* ============ TV / HYPERION CARD ============ */
+    .tv-controls {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .comp-btn {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-height: 44px;
+      padding: 0 12px;
+      border-radius: var(--radius-sm);
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid var(--border);
+      color: var(--text-soft);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.18s ease;
+      min-width: 0;
+    }
+
+    .comp-btn.on {
+      background: rgba(16, 185, 129, 0.14);
+      border-color: rgba(16, 185, 129, 0.44);
+      color: #ecfdf5;
+    }
+
+    .toggle-pill {
+      width: 28px;
+      height: 16px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.15);
+      position: relative;
+      flex-shrink: 0;
+      transition: background 0.18s ease;
+    }
+
+    .toggle-pill::after {
+      content: "";
+      position: absolute;
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: #fff;
+      top: 2px;
+      left: 2px;
+      transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .comp-btn.on .toggle-pill { background: var(--green); }
+    .comp-btn.on .toggle-pill::after { transform: translateX(12px); }
+
+    .tv-clear-btn {
+      min-height: 44px;
+      padding: 0 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.03);
+      color: var(--text-soft);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+
+    .tv-clear-btn:hover {
+      background: rgba(255, 255, 255, 0.08);
+      color: #fff;
+    }
+
+    .tv-offline-note {
+      margin-top: 10px;
+      padding: 9px 12px;
+      border-radius: 10px;
+      background: rgba(245, 158, 11, 0.09);
+      border: 1px solid rgba(245, 158, 11, 0.25);
+      color: #fcd34d;
+      font-size: 12px;
+      display: none;
+    }
+
+    .tv-offline-note.show {
+      display: block;
+    }
+
+    /* ============ TRANSITION CARD ============ */
+    .trans-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .trans-row strong {
+      min-width: 44px;
+      text-align: right;
+      font-size: 13px;
+      font-variant-numeric: tabular-nums;
+      color: #e2e8f0;
+    }
+
+    /* ============ WLED COLOR STUDIO ============ */
+    .wled-head-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+
+    .dual-swatch {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 6px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--border);
+    }
+
+    .swatch-chip {
+      width: 20px;
+      height: 20px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+    }
+
+    .swatch-chip.target {
+      background: rgb(var(--cur-rgb));
+    }
+
+    .swatch-chip.cal {
+      background: rgb(var(--cal-rgb));
+    }
+
+    .swatch-arrow {
+      font-size: 10px;
+      color: var(--muted);
+    }
+
+    .hex-input {
+      width: 78px;
+      min-height: 32px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--border);
+      color: #f1f5f9;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 0 6px;
+      border-radius: 8px;
+      text-align: center;
+      text-transform: uppercase;
+      outline: none;
+    }
+
+    .hex-input:focus { border-color: rgba(56, 189, 248, 0.6); }
+
+    .pwr-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-soft);
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--border);
+      padding: 4px 10px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+
+    .bri-head-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .wled-card .card-head {
+      cursor: pointer;
+      margin-bottom: 0;
+      user-select: none;
+    }
+
+    .wled-card.mixer-open .card-head {
+      margin-bottom: 14px;
+    }
+
+    .mixer-chevron {
+      width: 18px;
+      height: 18px;
+      color: var(--text-soft);
+      transition: transform 0.2s ease;
+      flex-shrink: 0;
+    }
+
+    .wled-card.mixer-open .mixer-chevron {
+      transform: rotate(180deg);
+    }
+
+    .wled-body {
+      display: none;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .wled-body.is-open {
+      display: flex;
+    }
+
+    .mixer-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 18px;
+      align-items: center;
+    }
+
+    @media (min-width: 560px) {
+      .mixer-grid {
+        grid-template-columns: 220px minmax(0, 1fr);
+        gap: 22px;
+      }
+    }
+
+    @media (min-width: 980px) {
+      .mixer-grid {
+        grid-template-columns: 248px minmax(0, 1fr);
+      }
+    }
+
+    .wheel-wrap {
+      position: relative;
+      width: 210px;
+      height: 210px;
+      aspect-ratio: 1 / 1;
+      touch-action: none;
+      user-select: none;
+      margin: 0 auto;
+    }
+
+    @media (min-width: 560px) {
+      .wheel-wrap {
+        width: 220px;
+        height: 220px;
+      }
+    }
+
+    @media (min-width: 980px) {
+      .wheel-wrap {
+        width: 248px;
+        height: 248px;
+      }
+    }
+
+    #colorWheel {
+      width: 100%;
+      height: 100%;
+      border-radius: 50%;
+      cursor: crosshair;
+      box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.09), 0 12px 30px rgba(0, 0, 0, 0.65);
+      display: block;
+    }
+
+    #wheelCursor {
+      position: absolute;
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      border: 3px solid #ffffff;
+      box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.75), 0 2px 10px rgba(0, 0, 0, 0.7);
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+      left: 50%;
+      top: 50%;
+      background: rgb(var(--cur-rgb));
+    }
+
+    .color-sliders {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .slider-line {
+      display: grid;
+      grid-template-columns: 22px 1fr 44px;
+      align-items: center;
+      gap: 10px;
+      font-size: 12px;
+      color: var(--text-soft);
+      font-weight: 700;
+    }
+
+    .slider-line strong {
+      text-align: right;
+      color: #e2e8f0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    input[type="range"].thin-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 10px;
+      border-radius: 999px;
+      outline: none;
+      cursor: pointer;
+      margin: 0;
+      touch-action: pan-y;
+      background: rgba(255, 255, 255, 0.1);
+    }
+
+    input[type="range"].thin-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: #ffffff;
+      border: 2px solid #06080f;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.75);
+      cursor: pointer;
+    }
+
+    input[type="range"].thin-slider::-moz-range-thumb {
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: #ffffff;
+      border: 2px solid #06080f;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.75);
+      cursor: pointer;
+    }
+
+    input[type="range"].kelvin-slider {
+      background: linear-gradient(90deg, #ff7a14 0%, #ffc980 35%, #ffffff 68%, #b3d5ff 100%);
+    }
+    input[type="range"].r-slider { background: linear-gradient(90deg, #16181f, #ef4444); }
+    input[type="range"].g-slider { background: linear-gradient(90deg, #16181f, #22c55e); }
+    input[type="range"].b-slider { background: linear-gradient(90deg, #16181f, #3b82f6); }
+
+    .kelvin-presets {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 6px;
+    }
+
+    .mini-chip-btn {
+      min-height: 36px;
+      padding: 0 6px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.03);
+      color: var(--text-soft);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .mini-chip-btn:hover {
+      background: rgba(255, 255, 255, 0.08);
+      color: #fff;
+    }
+
+    .mini-chip-btn.active {
+      background: rgba(var(--active-rgb), 0.18);
+      border-color: rgba(var(--active-rgb), 0.5);
+      color: #fff;
+    }
+
+    /* Swatches */
+    .swatches {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      padding: 2px 0;
+    }
+
+    .swatch {
+      width: 36px;
+      height: 36px;
+      border-radius: 11px;
+      border: 1.5px solid rgba(255, 255, 255, 0.18);
+      cursor: pointer;
+      position: relative;
+      flex-shrink: 0;
+      transition: transform 0.14s ease, border-color 0.14s ease;
+    }
+
+    .swatch:hover { transform: translateY(-1px); border-color: rgba(255, 255, 255, 0.5); }
+    .swatch:active { transform: scale(0.92); }
+
+    .swatch-add {
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text-soft);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 18px;
+      font-weight: 600;
+      border-style: dashed;
+    }
+
+    .swatch .del-x {
+      position: absolute;
+      top: -6px;
+      right: -6px;
+      width: 17px;
+      height: 17px;
+      border-radius: 50%;
+      background: #ef4444;
+      color: #fff;
+      font-size: 11px;
+      line-height: 17px;
+      text-align: center;
+      font-weight: 700;
+    }
+
+    /* ============ CALIBRATION COLLAPSIBLE ============ */
+    .cal-box {
+      border-top: 1px solid var(--border);
+      padding-top: 12px;
+    }
+
+    .cal-toggle-head {
+      width: 100%;
+      min-height: 44px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      color: var(--text-soft);
+      padding: 0 12px;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      cursor: pointer;
+    }
+
+    .cal-toggle-head:hover {
+      background: rgba(255, 255, 255, 0.06);
+      color: #fff;
+    }
+
+    .cal-content {
+      display: none;
+      margin-top: 12px;
+      padding: 12px;
+      border-radius: 14px;
+      background: rgba(0, 0, 0, 0.25);
+      border: 1px solid var(--border);
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .cal-content.open {
+      display: flex;
+    }
+
+    .cal-presets-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .btn {
+      min-height: 42px;
+      padding: 0 14px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      white-space: nowrap;
+      transition: all 0.15s ease;
+    }
+
+    .btn:hover { background: rgba(255, 255, 255, 0.1); border-color: var(--border-strong); }
+    .btn.primary { background: #2563eb; border-color: #3b82f6; color: #fff; }
+    .btn.primary:hover { background: #1d4ed8; }
+    .btn.test-active { background: rgba(255, 255, 255, 0.92); color: #06080f; border-color: #fff; }
+
+    /* ============ SETTINGS POPUP MODAL ============ */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 90;
+      background: rgba(2, 4, 8, 0.8);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+
+    .modal-backdrop.open {
+      display: flex;
+      animation: fadeIn 0.18s ease;
+    }
+
+    .modal-card {
+      width: 100%;
+      max-width: 420px;
+      max-height: 90dvh;
+      overflow-y: auto;
+      background: #0b101b;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 20px;
+      padding: 20px;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.85);
+      display: flex;
+      flex-direction: column;
+      gap: 13px;
+    }
+
+    .field label {
+      display: block;
+      font-size: 12px;
+      color: var(--text-soft);
+      margin-bottom: 5px;
+      font-weight: 600;
+    }
+
+    .field input {
+      width: 100%;
+      min-height: 42px;
+      background: rgba(4, 6, 10, 0.9);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 8px 12px;
+      border-radius: 10px;
+      font-size: 14px;
+      outline: none;
+    }
+
+    .field input:focus { border-color: rgba(56, 189, 248, 0.6); }
+
+    .mqtt-section {
+      border-top: 1px solid var(--border);
+      padding-top: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .mqtt-toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+      cursor: pointer;
+    }
+
+    .mqtt-toggle-row input[type="checkbox"] {
+      width: 18px;
+      height: 18px;
+      accent-color: #38bdf8;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    /* ============ TOAST & OFFLINE OVERLAY ============ */
+    #toast {
+      position: fixed;
+      bottom: max(env(safe-area-inset-bottom, 0px), 18px);
+      left: 50%;
+      transform: translateX(-50%) translateY(16px);
+      background: rgba(11, 15, 24, 0.96);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: #fff;
+      padding: 10px 18px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      opacity: 0;
+      pointer-events: none;
+      transition: all 0.2s ease;
+      z-index: 120;
+      white-space: nowrap;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.7);
+    }
+
+    #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    .offline-screen {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      background: radial-gradient(circle at 50% 25%, rgba(239, 68, 68, 0.14) 0%, rgba(5, 7, 13, 0.96) 62%);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+
+    .offline-screen.visible { display: flex; }
+
+    .offline-card {
+      width: 100%;
+      max-width: 390px;
+      background: rgba(12, 16, 26, 0.98);
+      border: 1px solid rgba(239, 68, 68, 0.34);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.75);
+      border-radius: 22px;
+      padding: 26px 22px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+      text-align: center;
+    }
+
+    .offline-icon-wrap {
+      width: 64px;
+      height: 64px;
+      border-radius: 50%;
+      background: rgba(239, 68, 68, 0.14);
+      border: 1.5px solid rgba(239, 68, 68, 0.45);
+      color: #fca5a5;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      animation: offPulse 2.2s ease-in-out infinite;
+    }
+
+    .offline-icon-wrap svg {
+      width: 30px;
+      height: 30px;
+    }
+
+    @keyframes offPulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.35); }
+      50% { box-shadow: 0 0 0 12px rgba(239, 68, 68, 0); }
+    }
+
+    .offline-card h1 {
+      font-size: 19px;
+      font-weight: 800;
+      margin: 0;
+      color: #f8fafc;
+      letter-spacing: -0.01em;
+    }
+
+    .offline-sub {
+      font-size: 13px;
+      line-height: 1.45;
+      color: var(--text-soft);
+      margin: -4px 0 2px;
+    }
+
+    .offline-rows {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .node-row {
+      width: 100%;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid var(--border);
+      font-size: 13px;
+    }
+
+    .node-row strong {
+      color: var(--red);
+      font-family: ui-monospace, monospace;
+    }
+
+    .node-row strong.is-ok {
+      color: var(--green);
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- CUSTOM ESP32 POWERED-OFF SCREEN -->
+  <div id="offlineScreen" class="offline-screen" role="alert">
+    <div class="offline-card">
+      <div class="offline-icon-wrap" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+          <path d="M12 2v10"/>
+          <path d="M18.36 6.64a9 9 0 1 1-12.73 0"/>
+        </svg>
+      </div>
+      <h1>Az eszköz ki van kapcsolva</h1>
+      <p class="offline-sub">Kapcsold be az ESP32 (WLED) vezérlőt, a felület automatikusan újracsatlakozik.</p>
+      <div class="offline-rows">
+        <div class="node-row">
+          <span>ESP32 / WLED</span>
+          <strong id="offWledIp">Ki van kapcsolva</strong>
+        </div>
+        <div class="node-row">
+          <span>Hyperion (TV)</span>
+          <strong id="offHypIp">–</strong>
+        </div>
+      </div>
+      <div style="font-size:12px;color:var(--muted);" id="offlineCountdown">Újrapróbálás: 3 mp...</div>
+      <div style="width:100%;display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+        <button type="button" class="btn primary" onclick="manualRetry()">Újrapróbálás most</button>
+        <button type="button" class="btn" onclick="openSettings()">Beállítások</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- SETTINGS MODAL -->
+  <div id="settingsModal" class="modal-backdrop" onclick="if(event.target===this) closeSettings()">
+    <div class="modal-card">
+      <div class="card-head" style="margin-bottom:0;">
+        <h2 class="card-title">Beállítások</h2>
+        <button type="button" class="icon-btn" onclick="closeSettings()" aria-label="Bezárás">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div id="lanSettingsFields" style="display:flex;flex-direction:column;gap:12px;">
+        <div class="field">
+          <label for="inHypIp">Hyperion (TV) IP</label>
+          <input id="inHypIp" type="text" />
+        </div>
+        <div class="field">
+          <label for="inHypPort">Hyperion WS Port</label>
+          <input id="inHypPort" type="number" />
+        </div>
+      </div>
+      <div class="field">
+        <label for="inTransSec">Alap átmenet idő (mp)</label>
+        <input id="inTransSec" type="number" min="0.2" max="3" step="0.1" />
+      </div>
+      <div class="field">
+        <label for="inMaxPwr">Max áramkorlát (mA)</label>
+        <input id="inMaxPwr" type="number" min="500" max="5000" step="50" value="1500" />
+      </div>
+      <div class="mqtt-section">
+        <label class="mqtt-toggle-row" for="inMqttEnabled">
+          <span>Távoli MQTT mód engedélyezése</span>
+          <input id="inMqttEnabled" type="checkbox" />
+        </label>
+        <div class="field">
+          <label for="inMqttWsUrl">MQTT WebSocket URL</label>
+          <input id="inMqttWsUrl" type="text" placeholder="wss://mqtt.flespi.io:443" />
+        </div>
+        <div class="field">
+          <label for="inMqttTopic">WLED Device Topic</label>
+          <input id="inMqttTopic" type="text" placeholder="wled/49e8c0" />
+        </div>
+        <div class="field">
+          <label for="inMqttUser">MQTT Felhasználónév / Token</label>
+          <input id="inMqttUser" type="text" placeholder="Flespi token vagy felhasználónév" autocomplete="off" />
+        </div>
+        <div class="field">
+          <label for="inMqttPass">MQTT Jelszó (opcionális)</label>
+          <input id="inMqttPass" type="password" placeholder="Ha külön jelszó kell" autocomplete="off" />
+        </div>
+        <button type="button" class="btn" onclick="copyMqttShareUrl()">Mobil link másolása (MQTT)</button>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+        <button type="button" class="btn primary" onclick="saveSettings()">Mentés</button>
+        <button type="button" class="btn" onclick="manualRetry()">Frissítés</button>
+      </div>
+      <button type="button" class="btn" onclick="saveBootupPreset()">Mentés Bootup alapértelmezettként</button>
+      <div id="lanLinksRow" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+        <a id="linkHypFull" href="http://192.168.1.72:8090" target="_blank" rel="noopener" class="btn">Hyperion UI ↗</a>
+        <a id="linkWledFull" href="/" target="_blank" rel="noopener" class="btn">WLED UI ↗</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- HEADER -->
+  <header>
+    <div class="header-inner">
+      <div class="brand-left">
+        <div class="mode-segment" role="tablist" aria-label="Üzemmód">
+          <button type="button" class="pill" id="hypPill" onclick="switchMode('hyperion')">
+            <span class="dot"></span><span>TV</span>
+          </button>
+          <button type="button" class="pill" id="wledPill" onclick="switchMode('wled')">
+            <span class="dot"></span><span>WLED</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <button type="button" class="power-btn is-off" id="btnPower" onclick="togglePower()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+            <path d="M12 2v10"/>
+            <path d="M18.36 6.64a9 9 0 1 1-12.73 0"/>
+          </svg>
+          <span id="pwrLabel">OFF</span>
+        </button>
+        <button type="button" class="icon-btn" id="settingsBtn" onclick="openSettings()" aria-label="Beállítások">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- MAIN RESPONSIVE DASHBOARD -->
+  <main>
+    <div class="left-col">
+      <!-- BRIGHTNESS CARD -->
+      <section class="card bri-card">
+        <div class="card-head">
+          <h2 class="card-title">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <circle cx="12" cy="12" r="4"/>
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+            </svg>
+            <span>Fényerő</span>
+          </h2>
+          <div class="bri-head-right">
+            <span class="pwr-pill" id="pwrReadout">0 mA · 0.0 W</span>
+            <span class="bri-val-big" id="briVal">65%</span>
+          </div>
+        </div>
+
+        <div class="bri-slider-shell" id="briShell">
+          <div class="bri-fill" id="briFill"></div>
+          <input type="range" id="briSlider" class="bri-range-native" min="0" max="100" value="65" aria-label="Fényerő" />
+        </div>
+
+        <div class="bri-quick-btns" id="briQuickBtns">
+          <button type="button" class="pct-btn" data-bri="0" onclick="setBrightness(0, true)">0%</button>
+          <button type="button" class="pct-btn" data-bri="15" onclick="setBrightness(15, true)">15%</button>
+          <button type="button" class="pct-btn" data-bri="35" onclick="setBrightness(35, true)">35%</button>
+          <button type="button" class="pct-btn" data-bri="65" onclick="setBrightness(65, true)">65%</button>
+          <button type="button" class="pct-btn" data-bri="100" onclick="setBrightness(100, true)">100%</button>
+        </div>
+      </section>
+
+      <!-- TV / HYPERION CARD -->
+      <section class="card mode-card tv-card is-disabled" id="cardHyperion">
+        <div class="card-head">
+          <h2 class="card-title">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2" y="4" width="20" height="14" rx="2"/>
+              <path d="M8 21h8M12 18v3"/>
+            </svg>
+            <span>TV</span>
+          </h2>
+          <span class="state-tag" id="tagHyperion">Inaktív</span>
+        </div>
+
+        <div class="card-body" id="bodyHyperion">
+          <div class="tv-controls">
+            <button type="button" id="swLed" class="comp-btn" onclick="toggleHypComp('LEDDEVICE')">
+              <span>LED</span>
+              <span class="toggle-pill"></span>
+            </button>
+            <button type="button" id="swSmooth" class="comp-btn" onclick="toggleHypComp('SMOOTHING')">
+              <span>Simítás</span>
+              <span class="toggle-pill"></span>
+            </button>
+            <button type="button" id="swBlack" class="comp-btn" onclick="toggleHypComp('BLACKBORDER')">
+              <span>Blackbar</span>
+              <span class="toggle-pill"></span>
+            </button>
+            <button type="button" class="tv-clear-btn" onclick="clearHypEffects()" title="Törlés">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
+                <path d="M3 3v5h5"/>
+              </svg>
+              <span>Törlés</span>
+            </button>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <div class="right-col">
+      <!-- COLLAPSIBLE WLED COLOR MIXER (COLLAPSED BY DEFAULT) -->
+      <section class="card mode-card wled-card is-active" id="cardWled">
+        <div class="card-head" onclick="toggleColorMixer(event)">
+          <h2 class="card-title">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/>
+            </svg>
+            <span>Színkeverő</span>
+          </h2>
+          <div class="wled-head-right">
+            <span class="swatch-chip target" id="liveSwatch"></span>
+            <input type="text" class="hex-input" id="hexInput" value="#FFC68A" maxlength="7" aria-label="Hex színkód" onclick="event.stopPropagation()" />
+            <span class="state-tag" id="tagWled">Aktív</span>
+            <svg class="mixer-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M6 9l6 6 6-6"/>
+            </svg>
+          </div>
+        </div>
+
+        <div class="card-body wled-body" id="bodyWled">
+          <div class="mixer-grid">
+            <div class="wheel-wrap" id="wheelWrap">
+              <canvas id="colorWheel"></canvas>
+              <div id="wheelCursor"></div>
+            </div>
+
+            <div class="color-sliders">
+              <div class="slider-line">
+                <span>K</span>
+                <input type="range" id="kelvinSlider" class="thin-slider kelvin-slider" min="1800" max="9000" step="100" value="3000" />
+                <strong id="kelvinVal">3000K</strong>
+              </div>
+              <div class="kelvin-presets">
+                <button type="button" class="mini-chip-btn" onclick="applyKelvinPreset(2200)">2200K</button>
+                <button type="button" class="mini-chip-btn" onclick="applyKelvinPreset(2700)">2700K</button>
+                <button type="button" class="mini-chip-btn" onclick="applyKelvinPreset(4000)">4000K</button>
+                <button type="button" class="mini-chip-btn" onclick="applyKelvinPreset(6500)">6500K</button>
+              </div>
+              <div class="slider-line">
+                <span>R</span>
+                <input type="range" id="rSlider" class="thin-slider r-slider" min="0" max="255" value="255" />
+                <strong id="rVal">255</strong>
+              </div>
+              <div class="slider-line">
+                <span>G</span>
+                <input type="range" id="gSlider" class="thin-slider g-slider" min="0" max="255" value="198" />
+                <strong id="gVal">198</strong>
+              </div>
+              <div class="slider-line">
+                <span>B</span>
+                <input type="range" id="bSlider" class="thin-slider b-slider" min="0" max="255" value="138" />
+                <strong id="bVal">138</strong>
+              </div>
+            </div>
+          </div>
+
+          <div class="swatches" id="swatchList"></div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <div id="toast"></div>
+
+  <script>
+    // =========================================================================
+    // iOS STANDALONE SAFE-AREA FALLBACK
+    // =========================================================================
+    (function ensureIosSafeTop() {
+      const probe = document.createElement('div');
+      probe.style.cssText = 'position:fixed;top:0;height:env(safe-area-inset-top, 0px);pointer-events:none;visibility:hidden;';
+      document.body.appendChild(probe);
+      const safeTop = probe.getBoundingClientRect().height;
+      probe.remove();
+      const isIosStandalone = window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
+      if (isIosStandalone && safeTop < 16) {
+        document.documentElement.style.setProperty('--extra-safe-top', '44px');
+      }
+    })();
+
+    // =========================================================================
+    // CONFIG & PERSISTENT STATE
+    // =========================================================================
+    const CFG_KEY = 'ambilight_panel_cfg_v4';
+    const PREV_CFG_KEYS = ['ambilight_panel_cfg_v3', 'ambilight_panel_cfg_v2'];
+    const STATE_KEY = 'ambilight_panel_state_v2';
+    const BOOT_PRESET_ID = 16;
+    const WLED_COL_GAMMA = 2.2;
+    const FIXED_CAL_GAINS = [1.00, 0.72, 0.56];
+    const FIXED_BRI_GAMMA = 1.8;
+
+    const DEFAULT_SWATCHES = [
+      '#FF9E44', '#FFD2A1', '#FFFFFF', '#FF4D4D',
+      '#FF2E93', '#A855F7', '#3B82F6', '#06B6D4', '#10B981'
+    ];
+
+    const $ = id => document.getElementById(id);
+
+    const DEFAULT_CFG = {
+      hypIp: '192.168.1.72',
+      hypPort: 8090,
+      transitionSec: 1.5,
+      lastBriPct: 65,
+      calR: 1.00,
+      calG: 0.72,
+      calB: 0.56,
+      briGamma: 1.8,
+      customSwatches: [],
+      mqttEnabled: false,
+      mqttWsUrl: 'wss://mqtt.flespi.io:443',
+      mqttTopic: 'wled/49e8c0',
+      mqttUser: '',
+      mqttPass: ''
+    };
+
+    function loadLocalCfg() {
+      try {
+        const rawV4 = localStorage.getItem(CFG_KEY);
+        if (rawV4) {
+          return sanitizeCfg({ ...DEFAULT_CFG, ...JSON.parse(rawV4) });
+        }
+        for (const oldKey of PREV_CFG_KEYS) {
+          const rawOld = localStorage.getItem(oldKey);
+          if (rawOld) {
+            const old = JSON.parse(rawOld);
+            const migrated = sanitizeCfg({
+              ...DEFAULT_CFG,
+              ...old,
+              transitionSec: oldKey === 'ambilight_panel_cfg_v2' ? 1.5 : (old.transitionSec ?? 1.5),
+              briGamma: 1.8
+            });
+            localStorage.setItem(CFG_KEY, JSON.stringify(migrated));
+            return migrated;
+          }
+        }
+        return { ...DEFAULT_CFG };
+      } catch {
+        return { ...DEFAULT_CFG };
+      }
+    }
+
+    function sanitizeCfg(raw) {
+      const clamp = (v, min, max, fallback) => {
+        const n = Number(v);
+        return (Number.isFinite(n) && n >= min && n <= max) ? n : fallback;
+      };
+      return {
+        hypIp: (typeof raw.hypIp === 'string' && raw.hypIp.trim()) ? raw.hypIp.trim() : DEFAULT_CFG.hypIp,
+        hypPort: Math.round(clamp(raw.hypPort, 1, 65535, DEFAULT_CFG.hypPort)),
+        transitionSec: Number(clamp(raw.transitionSec, 0.2, 3.0, DEFAULT_CFG.transitionSec).toFixed(1)),
+        lastBriPct: Math.round(clamp(raw.lastBriPct, 1, 100, DEFAULT_CFG.lastBriPct)),
+        calR: Number(clamp(raw.calR, 0.4, 1.0, DEFAULT_CFG.calR).toFixed(2)),
+        calG: Number(clamp(raw.calG, 0.4, 1.0, DEFAULT_CFG.calG).toFixed(2)),
+        calB: Number(clamp(raw.calB, 0.4, 1.0, DEFAULT_CFG.calB).toFixed(2)),
+        briGamma: Number(clamp(raw.briGamma, 1.4, 2.8, DEFAULT_CFG.briGamma).toFixed(1)),
+        customSwatches: Array.isArray(raw.customSwatches)
+          ? raw.customSwatches.filter(h => /^#[0-9a-f]{6}$/i.test(h)).slice(0, 16)
+          : [],
+        mqttEnabled: Boolean(raw.mqttEnabled),
+        mqttWsUrl: (typeof raw.mqttWsUrl === 'string' && raw.mqttWsUrl.trim()) ? raw.mqttWsUrl.trim() : DEFAULT_CFG.mqttWsUrl,
+        mqttTopic: (typeof raw.mqttTopic === 'string' && raw.mqttTopic.trim())
+          ? raw.mqttTopic.trim().replace(/\/+$/, '')
+          : DEFAULT_CFG.mqttTopic,
+        mqttUser: (typeof raw.mqttUser === 'string') ? raw.mqttUser.trim() : '',
+        mqttPass: (typeof raw.mqttPass === 'string') ? raw.mqttPass : ''
+      };
+    }
+
+    function applyMqttHashImport() {
+      try {
+        const hash = location.hash || '';
+        if (!hash.startsWith('#mqtt=')) return false;
+        const encoded = decodeURIComponent(hash.slice(6).trim());
+        const b64 = encoded.replace(/-/g, '+').replace(/_/g, '/');
+        const parsed = JSON.parse(atob(b64));
+        if (!parsed || typeof parsed !== 'object') return false;
+        const merged = sanitizeCfg({
+          ...cfg,
+          mqttEnabled: true,
+          mqttWsUrl: parsed.u || parsed.mqttWsUrl || cfg.mqttWsUrl,
+          mqttTopic: parsed.t || parsed.mqttTopic || cfg.mqttTopic,
+          mqttUser: parsed.usr ?? parsed.mqttUser ?? cfg.mqttUser,
+          mqttPass: parsed.pwd ?? parsed.mqttPass ?? cfg.mqttPass
+        });
+        cfg = merged;
+        persistLocalCfg();
+        try {
+          history.replaceState(null, '', location.pathname + location.search);
+        } catch {}
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    function loadUnifiedState() {
+      const def = {
+        mode: 'wled',
+        masterBriPct: 65,
+        lastNonZeroBriPct: 65,
+        targetRgb: [255, 198, 138]
+      };
+      try {
+        const p = JSON.parse(localStorage.getItem(STATE_KEY) || '{}');
+        const bri = Number(p.masterBriPct);
+        const lastOn = Number(p.lastNonZeroBriPct);
+        const rgb = Array.isArray(p.targetRgb) && p.targetRgb.length === 3
+          ? p.targetRgb.map(v => Math.max(0, Math.min(255, Math.round(Number(v) || 0))))
+          : def.targetRgb;
+        return {
+          mode: p.mode === 'hyperion' ? 'hyperion' : 'wled',
+          masterBriPct: (Number.isFinite(bri) && bri >= 0 && bri <= 100) ? Math.round(bri) : def.masterBriPct,
+          lastNonZeroBriPct: (Number.isFinite(lastOn) && lastOn >= 1 && lastOn <= 100) ? Math.round(lastOn) : def.lastNonZeroBriPct,
+          targetRgb: rgb
+        };
+      } catch {
+        return def;
+      }
+    }
+
+    function saveUnifiedState(patch) {
+      const prev = loadUnifiedState();
+      const next = { ...prev };
+      if (patch.mode === 'hyperion' || patch.mode === 'wled') next.mode = patch.mode;
+      if (patch.masterBriPct != null && Number.isFinite(Number(patch.masterBriPct))) {
+        const v = Math.max(0, Math.min(100, Math.round(Number(patch.masterBriPct))));
+        next.masterBriPct = v;
+        if (v > 0) next.lastNonZeroBriPct = v;
+      }
+      if (Array.isArray(patch.targetRgb) && patch.targetRgb.length === 3) {
+        next.targetRgb = patch.targetRgb.map(v => Math.max(0, Math.min(255, Math.round(v))));
+      }
+      try { localStorage.setItem(STATE_KEY, JSON.stringify(next)); } catch {}
+      return next;
+    }
+
+    let cfg = loadLocalCfg();
+    const importedMqttFromHash = applyMqttHashImport();
+    const initSaved = loadUnifiedState();
+    let targetRgb = [...initSaved.targetRgb];
+    let masterBriPct = initSaved.masterBriPct;
+    let activeMode = initSaved.mode;
+
+    // Runtime state
+    let isProxyMode = false;
+    let proxyMeta = null;
+    let isMqttMode = false;
+    let mqttClient = null;
+    let mqttConnected = false;
+    let mqttLibPromise = null;
+    let mqttStatusText = '';
+    let wledWs = null;
+    let wledWsTimer = null;
+    let wledOnline = false;
+    let wledChecked = false;
+    let wledLive = false;
+    let wledOn = false;
+
+    let hypWs = null;
+    let hypTimer = null;
+    let hypOnline = false;
+    let hypChecked = false;
+    let hypComps = { LEDDEVICE: false, SMOOTHING: false, BLACKBORDER: false };
+    let hypBri = masterBriPct;
+    let hypHasActiveSource = false;
+    let hypHasRealImage = false;
+    let hypWaitForImage = false;
+    let hypStreamActive = false;
+    let hypRampTimer = null;
+
+    let isSystemOn = false;
+    let manualOff = false;
+    let opSeq = 0;
+    let offFadeTimer = null;
+    let startupTrSynced = false;
+    let lastWledRawBri = 120;
+    let lastWledRgb = [...initSaved.targetRgb];
+    let lastWledBriPct = initSaved.masterBriPct > 0 ? initSaved.masterBriPct : initSaved.lastNonZeroBriPct;
+
+    // Interaction lock + echo suppression (prevents any color/bri jump)
+    let activePointerLocks = 0;
+    let ignoreIncomingUntil = 0;
+    let lastSentOutputRgb = applyCalibration(targetRgb);
+
+    // Coalesced WLED transport (WS primary + serialized HTTP fallback)
+    let wledRealtimeTimer = null;
+    let pendingRealtimePayload = null;
+    let httpPostInFlight = false;
+    let queuedHttpPayload = null;
+    let hypBriTimer = null;
+    let pendingHypBri = null;
+    let cfgSaveTimer = null;
+
+    let httpPollInFlight = false;
+    let retrySecLeft = 3;
+    let toastTimer = null;
+
+    function showToast(msg) {
+      const t = $('toast');
+      t.textContent = msg;
+      t.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => t.classList.remove('show'), 2100);
+    }
+
+    function markUserCommand(windowMs = 1200) {
+      ignoreIncomingUntil = Math.max(ignoreIncomingUntil, Date.now() + windowMs);
+    }
+
+    // =========================================================================
+    // PERCEPTUAL BRIGHTNESS & FIXED WS2815 COLOR CALIBRATION
+    // =========================================================================
+    function pctToWledBri(pct) {
+      if (pct <= 0) return 0;
+      return Math.max(4, Math.min(255, Math.round(4 + 251 * Math.pow(pct / 100, FIXED_BRI_GAMMA))));
+    }
+
+    function wledBriToPct(bri) {
+      if (bri <= 0) return 0;
+      return Math.max(1, Math.min(100, Math.round(100 * Math.pow(Math.max(0, bri - 4) / 251, 1 / FIXED_BRI_GAMMA))));
+    }
+
+    function applyCalibration(rgb) {
+      return rgb.map((c, idx) => {
+        const factor = Math.pow(FIXED_CAL_GAINS[idx], 1 / WLED_COL_GAMMA);
+        return Math.max(0, Math.min(255, Math.round(c * factor)));
+      });
+    }
+
+    function invertCalibration(outRgb) {
+      return outRgb.map((c, idx) => {
+        const factor = Math.pow(FIXED_CAL_GAINS[idx], 1 / WLED_COL_GAMMA);
+        return Math.max(0, Math.min(255, Math.round(c / factor)));
+      });
+    }
+
+    function getTransitionTenths(isDiscrete = true) {
+      return isDiscrete ? Math.max(1, Math.round(cfg.transitionSec * 10)) : 1;
+    }
+
+    function syncTransitionToWled(sec) {
+      const tenths = Math.max(2, Math.min(30, Math.round(Number(sec) * 10)));
+      sendWledImmediate({ transition: tenths });
+    }
+
+    // =========================================================================
+    // REMOTE / LAN CONFIG SYNC (/panel-cfg.json)
+    // =========================================================================
+    function persistLocalCfg() {
+      try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch {}
+    }
+
+    function scheduleRemoteCfgSave() {
+      persistLocalCfg();
+      clearTimeout(cfgSaveTimer);
+      cfgSaveTimer = setTimeout(saveRemoteCfgNow, 450);
+    }
+
+    async function loadRemoteCfg() {
+      try {
+        const res = await fetch('/panel-cfg.json', { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data && typeof data === 'object' && Object.keys(data).length > 0) {
+          cfg = sanitizeCfg({ ...cfg, ...data });
+          persistLocalCfg();
+          if (data.lastBriPct != null) {
+            lastWledBriPct = cfg.lastBriPct;
+            if (!isSystemOn) {
+              masterBriPct = cfg.lastBriPct;
+              saveUnifiedState({ masterBriPct: cfg.lastBriPct });
+              updateBriUI(masterBriPct, false);
+            }
+          }
+          syncSettingsAndCalUI();
+          updateColorUI();
+          renderSwatches();
+        }
+      } catch {}
+    }
+
+    async function saveRemoteCfgNow() {
+      persistLocalCfg();
+      if (!isProxyMode) return;
+      const bodyStr = JSON.stringify({
+        transitionSec: cfg.transitionSec,
+        lastBriPct: cfg.lastBriPct,
+        calR: cfg.calR,
+        calG: cfg.calG,
+        calB: cfg.calB,
+        briGamma: cfg.briGamma,
+        customSwatches: cfg.customSwatches
+      });
+      try {
+        await fetch('/api/panel-cfg', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: bodyStr
+        });
+      } catch {}
+    }
+
+    // =========================================================================
+    // UI UPDATES
+    // =========================================================================
+    function syncAmbientTheme(pct) {
+      const activeRgbStr = activeMode === 'hyperion'
+        ? '56, 189, 248'
+        : `${targetRgb[0]}, ${targetRgb[1]}, ${targetRgb[2]}`;
+      document.documentElement.style.setProperty('--active-rgb', activeRgbStr);
+      document.documentElement.style.setProperty('--bri-pct', String(pct));
+      const glow = isSystemOn && pct > 0 ? (0.04 + (pct / 100) * 0.16).toFixed(3) : '0';
+      document.documentElement.style.setProperty('--bri-glow', glow);
+    }
+
+    function updateBriUI(pct, animate = false) {
+      pct = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+      const shell = $('briShell');
+      if (animate) {
+        shell.classList.add('is-animating');
+        clearTimeout(shell._animT);
+        shell._animT = setTimeout(() => shell.classList.remove('is-animating'), 220);
+      } else {
+        shell.classList.remove('is-animating');
+      }
+      $('briSlider').value = pct;
+      $('briVal').textContent = `${pct}%`;
+      $('briQuickBtns').querySelectorAll('.pct-btn').forEach(b => {
+        b.classList.toggle('active', Number(b.dataset.bri) === pct);
+      });
+      syncAmbientTheme(pct);
+    }
+
+    function renderPowerBtn() {
+      const btn = $('btnPower');
+      btn.className = 'power-btn ' + (isSystemOn ? 'is-on' : 'is-off');
+      $('pwrLabel').textContent = isSystemOn ? 'ON' : 'OFF';
+    }
+
+    function setCardDisabled(cardId, bodyId, tagId, disabled, customTag = null) {
+      const card = $(cardId);
+      const body = $(bodyId);
+      const tag = $(tagId);
+      card.classList.toggle('is-disabled', disabled);
+      card.classList.toggle('is-active', !disabled);
+      tag.textContent = customTag || (disabled ? 'Inaktív' : 'Aktív');
+      tag.classList.toggle('waiting', Boolean(customTag && customTag !== 'Aktív' && customTag !== 'Inaktív'));
+      body.querySelectorAll('button, input').forEach(el => {
+        el.disabled = disabled;
+      });
+      if (cardId === 'cardWled') {
+        $('hexInput').disabled = disabled;
+      }
+    }
+
+    function updateModeStatusLabels() {
+      const hypWaiting = hypWaitForImage || (activeMode === 'hyperion' && isSystemOn && !wledLive && !(hypHasActiveSource && hypHasRealImage));
+      const hypTag = (activeMode !== 'hyperion' && !hypWaitForImage)
+        ? 'Inaktív'
+        : (!hypOnline ? 'TV offline' : (hypWaiting ? 'Várakozás TV képre...' : 'Aktív'));
+
+      setCardDisabled('cardHyperion', 'bodyHyperion', 'tagHyperion', activeMode !== 'hyperion' && !hypWaitForImage, hypTag);
+      setCardDisabled('cardWled', 'bodyWled', 'tagWled', activeMode === 'hyperion');
+    }
+
+    function applyModeUI(mode, skipBriUpdate = false) {
+      activeMode = mode;
+      const isHyp = mode === 'hyperion';
+      $('hypPill').classList.toggle('selected', isHyp);
+      $('wledPill').classList.toggle('selected', !isHyp);
+      updateModeStatusLabels();
+      if (!skipBriUpdate) {
+        updateBriUI(isSystemOn ? masterBriPct : 0, true);
+      } else {
+        syncAmbientTheme(Number($('briSlider').value));
+      }
+    }
+
+    function setPillStatus(pillId, statusCls) {
+      const el = $(pillId);
+      const isSelected = el.classList.contains('selected');
+      el.className = 'pill ' + statusCls + (isSelected ? ' selected' : '');
+    }
+
+    function syncSettingsAndCalUI() {
+      $('inHypIp').value = cfg.hypIp;
+      $('inHypPort').value = cfg.hypPort;
+      $('inTransSec').value = cfg.transitionSec;
+      $('inMqttEnabled').checked = Boolean(cfg.mqttEnabled);
+      $('inMqttWsUrl').value = cfg.mqttWsUrl;
+      $('inMqttTopic').value = cfg.mqttTopic;
+      $('inMqttUser').value = cfg.mqttUser;
+      $('inMqttPass').value = cfg.mqttPass;
+      $('linkHypFull').href = `http://${cfg.hypIp}:${cfg.hypPort}`;
+      $('linkWledFull').href = '/';
+      if (isMqttMode) {
+        $('lanSettingsFields').style.display = 'none';
+        $('lanLinksRow').style.display = 'none';
+      } else if (!isProxyMode) {
+        $('lanSettingsFields').style.display = 'flex';
+        $('lanLinksRow').style.display = 'grid';
+      }
+    }
+
+    function toggleColorMixer(e) {
+      if (e && e.target && e.target.id === 'hexInput') return;
+      const card = $('cardWled');
+      const body = $('bodyWled');
+      const open = body.classList.toggle('is-open');
+      card.classList.toggle('mixer-open', open);
+      if (open) {
+        requestAnimationFrame(() => drawColorWheel());
+      }
+    }
+
+    // =========================================================================
+    // TRANSPORT (WS PRIMARY + SERIALIZED COALESCED HTTP FALLBACK)
+    // =========================================================================
+    async function flushHttpQueue() {
+      if (httpPostInFlight || !queuedHttpPayload) return;
+      httpPostInFlight = true;
+      while (queuedHttpPayload) {
+        const body = queuedHttpPayload;
+        queuedHttpPayload = null;
+        const c = new AbortController();
+        const t = setTimeout(() => c.abort(), 2500);
+        try {
+          const res = await fetch('/json/state', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+            signal: c.signal
+          });
+          clearTimeout(t);
+          if (res.ok) {
+            wledOnline = true;
+            wledChecked = true;
+          }
+        } catch {
+          clearTimeout(t);
+        }
+      }
+      httpPostInFlight = false;
+    }
+
+    async function sendWledImmediate(body) {
+      markUserCommand(1200);
+      clearTimeout(wledRealtimeTimer);
+      wledRealtimeTimer = null;
+      pendingRealtimePayload = null;
+      if (isMqttMode) {
+        const cleanBody = { ...(body || {}) };
+        delete cleanBody.v;
+        return publishWledMqtt(cleanBody);
+      }
+      const finalBody = (body && body.v === undefined) ? { v: true, ...body } : body;
+      if (wledWs && wledWs.readyState === 1) {
+        try {
+          wledWs.send(JSON.stringify(finalBody));
+          return true;
+        } catch {}
+      }
+      queuedHttpPayload = Object.assign(queuedHttpPayload || {}, finalBody);
+      await flushHttpQueue();
+      return wledOnline;
+    }
+
+    function sendWledRealtime(payload) {
+      markUserCommand(1200);
+      pendingRealtimePayload = Object.assign(pendingRealtimePayload || {}, payload, { v: false, tt: 2 });
+      if (!wledRealtimeTimer) {
+        const delay = isMqttMode ? 200 : ((wledWs && wledWs.readyState === 1) ? 100 : 130);
+        wledRealtimeTimer = setTimeout(() => {
+          wledRealtimeTimer = null;
+          const body = pendingRealtimePayload;
+          pendingRealtimePayload = null;
+          if (body) sendWledImmediate(body);
+        }, delay);
+      }
+    }
+
+    function sendHyp(obj) {
+      if (hypWs && hypWs.readyState === 1) {
+        try {
+          hypWs.send(JSON.stringify(obj));
+          return true;
+        } catch {}
+      }
+      return false;
+    }
+
+    function sendHypBriRealtime(pct) {
+      pendingHypBri = pct;
+      if (!hypBriTimer) {
+        hypBriTimer = setTimeout(() => {
+          hypBriTimer = null;
+          const val = pendingHypBri;
+          pendingHypBri = null;
+          if (val != null) {
+            sendHyp({ command: 'adjustment', adjustment: { brightness: val } });
+          }
+        }, 50);
+      }
+    }
+
+    // =========================================================================
+    // SMART HYPERION <-> WLED MODE SWITCHING (IMAGE-GATED & SMOOTH 1.5s FADE)
+    // =========================================================================
+    function updateLastWledSnapshot() {
+      if (activeMode === 'wled' && isSystemOn && masterBriPct > 0) {
+        lastWledRgb = [...targetRgb];
+        lastWledBriPct = masterBriPct;
+      }
+    }
+
+    function cancelHypRamp() {
+      clearTimeout(hypRampTimer);
+      hypRampTimer = null;
+    }
+
+    function startHypLedStream() {
+      if (hypStreamActive || !hypWs || hypWs.readyState !== 1) return;
+      hypStreamActive = true;
+      sendHyp({ command: 'ledcolors', subcommand: 'ledstream-start' });
+    }
+
+    function stopHypLedStream() {
+      if (hypStreamActive && hypWs && hypWs.readyState === 1) {
+        sendHyp({ command: 'ledcolors', subcommand: 'ledstream-stop' });
+      }
+      hypStreamActive = false;
+    }
+
+    function hasActiveHyperionPriority(priorities) {
+      return Array.isArray(priorities) && priorities.some(p => p && p.active !== false && Number(p.priority) < 254);
+    }
+
+    async function executeSmoothHypTakeover(seq) {
+      hypWaitForImage = false;
+      stopHypLedStream();
+      cancelHypRamp();
+
+      if (activeMode === 'wled' && masterBriPct > 0) {
+        lastWledRgb = [...targetRgb];
+        lastWledBriPct = masterBriPct;
+      }
+
+      const targetBri = masterBriPct > 0 ? masterBriPct : lastWledBriPct;
+      masterBriPct = targetBri;
+      hypBri = targetBri;
+      activeMode = 'hyperion';
+      isSystemOn = true;
+      manualOff = false;
+
+      saveUnifiedState({ mode: 'hyperion', masterBriPct: targetBri });
+      renderPowerBtn();
+      applyModeUI('hyperion', true);
+      updateBriUI(targetBri, true);
+
+      sendHyp({ command: 'adjustment', adjustment: { brightness: 0 } });
+      sendHyp({ command: 'clear', priority: -1 });
+      sendHyp({ command: 'componentstate', componentstate: { component: 'LEDDEVICE', state: true } });
+
+      await sendWledImmediate({
+        on: true,
+        lor: 0,
+        tt: getTransitionTenths(true),
+        seg: [{ id: 0, frz: false }]
+      });
+      if (seq !== opSeq || activeMode !== 'hyperion') return false;
+
+      const totalMs = Math.max(200, Math.round(cfg.transitionSec * 1000));
+      const steps = 15;
+      const stepMs = Math.max(25, Math.round(totalMs / steps));
+      let idx = 1;
+
+      const stepRamp = () => {
+        if (seq !== opSeq || activeMode !== 'hyperion') {
+          hypRampTimer = null;
+          return;
+        }
+        const t = idx / steps;
+        const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+        const curBri = Math.round(targetBri * eased);
+        hypBri = curBri;
+        sendHyp({ command: 'adjustment', adjustment: { brightness: curBri } });
+        if (idx < steps) {
+          idx++;
+          hypRampTimer = setTimeout(stepRamp, stepMs);
+        } else {
+          hypRampTimer = null;
+        }
+      };
+
+      hypRampTimer = setTimeout(stepRamp, stepMs);
+      updateModeStatusLabels();
+      return true;
+    }
+
+    function cancelOffFade() {
+      clearTimeout(offFadeTimer);
+      offFadeTimer = null;
+    }
+
+    async function restoreWledFromHyperion() {
+      const seq = ++opSeq;
+      cancelOffFade();
+      cancelHypRamp();
+      stopHypLedStream();
+      hypWaitForImage = false;
+      hypHasRealImage = false;
+
+      if (manualOff) {
+        updateModeStatusLabels();
+        return;
+      }
+
+      const restoreRgb = [...lastWledRgb];
+      const restoreBri = lastWledBriPct > 0 ? lastWledBriPct : loadUnifiedState().lastNonZeroBriPct;
+
+      targetRgb = [...restoreRgb];
+      masterBriPct = restoreBri;
+      activeMode = 'wled';
+      isSystemOn = true;
+
+      saveUnifiedState({ mode: 'wled', masterBriPct: restoreBri, targetRgb: restoreRgb });
+      renderPowerBtn();
+      applyModeUI('wled', true);
+      updateColorUI();
+      updateBriUI(restoreBri, true);
+
+      const outRgb = applyCalibration(restoreRgb);
+      lastSentOutputRgb = [...outRgb];
+      const targetRawBri = pctToWledBri(restoreBri);
+      lastWledRawBri = targetRawBri;
+
+      await sendWledImmediate({
+        on: true,
+        lor: 1,
+        bri: targetRawBri,
+        tt: getTransitionTenths(true),
+        seg: [{ id: 0, bri: 255, frz: false, fx: 0, col: [outRgb] }]
+      });
+      if (seq !== opSeq) return;
+
+      if (hypOnline && hypComps.LEDDEVICE) {
+        sendHyp({ command: 'componentstate', componentstate: { component: 'LEDDEVICE', state: false } });
+      }
+    }
+
+    async function switchMode(mode) {
+      markUserCommand(1400);
+      const seq = ++opSeq;
+      manualOff = false;
+      cancelOffFade();
+      cancelHypRamp();
+
+      if (mode === 'hyperion') {
+        if (!hypOnline) {
+          showToast('TV (Hyperion) jelenleg offline');
+          return false;
+        }
+        updateLastWledSnapshot();
+        if (hypHasActiveSource && hypHasRealImage) {
+          return await executeSmoothHypTakeover(seq);
+        }
+        // Hold current WLED color (lor: 1) until Hyperion outputs a real non-black frame
+        hypWaitForImage = true;
+        hypHasRealImage = false;
+        isSystemOn = true;
+        renderPowerBtn();
+        updateModeStatusLabels();
+        showToast('Várakozás valódi TV képre...');
+
+        sendHyp({ command: 'adjustment', adjustment: { brightness: 0 } });
+        sendHyp({ command: 'clear', priority: -1 });
+        sendHyp({ command: 'componentstate', componentstate: { component: 'LEDDEVICE', state: true } });
+        sendHyp({ command: 'serverinfo' });
+        startHypLedStream();
+        return true;
+      }
+
+      // Switch to WLED mode
+      stopHypLedStream();
+      hypWaitForImage = false;
+      activeMode = 'wled';
+      const saved = loadUnifiedState();
+      const targetBri = masterBriPct > 0 ? masterBriPct : (lastWledBriPct > 0 ? lastWledBriPct : saved.lastNonZeroBriPct);
+      masterBriPct = targetBri;
+      lastWledBriPct = targetBri;
+      lastWledRgb = [...targetRgb];
+      isSystemOn = targetBri > 0;
+      saveUnifiedState({ mode: 'wled', masterBriPct: targetBri, targetRgb });
+
+      renderPowerBtn();
+      applyModeUI('wled', true);
+      updateBriUI(targetBri, true);
+
+      const outRgb = applyCalibration(targetRgb);
+      lastSentOutputRgb = [...outRgb];
+      const targetRawBri = pctToWledBri(targetBri);
+      if (targetBri > 0) lastWledRawBri = targetRawBri;
+
+      await sendWledImmediate({
+        on: targetBri > 0,
+        lor: 1,
+        bri: targetRawBri,
+        tt: getTransitionTenths(true),
+        seg: [{ id: 0, bri: 255, frz: false, fx: 0, col: [outRgb] }]
+      });
+
+      if (hypOnline) {
+        sendHyp({ command: 'componentstate', componentstate: { component: 'LEDDEVICE', state: false } });
+      }
+      return true;
+    }
+
+    async function powerOffAll() {
+      markUserCommand(2200);
+      const seq = ++opSeq;
+      cancelOffFade();
+      cancelHypRamp();
+      stopHypLedStream();
+      hypWaitForImage = false;
+      updateLastWledSnapshot();
+      const curBri = Math.max(lastWledRawBri, pctToWledBri(masterBriPct));
+      manualOff = true;
+      isSystemOn = false;
+      saveUnifiedState({ mode: activeMode, masterBriPct, targetRgb });
+
+      renderPowerBtn();
+      updateBriUI(0, true);
+
+      if (hypOnline) {
+        sendHyp({ command: 'componentstate', componentstate: { component: 'LEDDEVICE', state: false } });
+      }
+
+      if (curBri <= 20) {
+        await sendWledImmediate({
+          on: false,
+          lor: 0,
+          tt: 3,
+          seg: [{ id: 0, frz: false }]
+        });
+        return;
+      }
+
+      const floorSegBri = Math.max(20, Math.min(180, Math.round(255 * 14 / curBri)));
+      const phase1Tenths = Math.max(2, Math.round(cfg.transitionSec * 7.5));
+
+      await sendWledImmediate({
+        v: false,
+        on: true,
+        lor: 0,
+        tt: phase1Tenths,
+        seg: [{ id: 0, frz: false, bri: floorSegBri }]
+      });
+
+      offFadeTimer = setTimeout(async () => {
+        if (seq !== opSeq || isSystemOn) return;
+        await sendWledImmediate({ on: false, tt: 2 });
+        offFadeTimer = setTimeout(() => {
+          if (seq !== opSeq || isSystemOn) return;
+          sendWledImmediate({ v: false, on: false, tt: 0, seg: [{ id: 0, bri: 255 }] });
+        }, 280);
+      }, phase1Tenths * 100);
+    }
+
+    async function togglePower() {
+      if (isSystemOn) {
+        await powerOffAll();
+      } else {
+        manualOff = false;
+        const saved = loadUnifiedState();
+        const restoreBri = lastWledBriPct > 0 ? lastWledBriPct : (cfg.lastBriPct || saved.lastNonZeroBriPct);
+        masterBriPct = restoreBri;
+        if (activeMode === 'hyperion' && hypOnline) {
+          await switchMode('hyperion');
+        } else {
+          await switchMode('wled');
+        }
+      }
+    }
+
+    // =========================================================================
+    // UNIFIED REAL-TIME BRIGHTNESS CONTROL
+    // =========================================================================
+    async function setBrightness(pct, isDiscrete = false) {
+      markUserCommand(1200);
+      pct = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+      masterBriPct = pct;
+      hypBri = pct;
+      saveUnifiedState({ masterBriPct: pct });
+
+      if (hypOnline) {
+        sendHypBriRealtime(pct);
+      }
+
+      if (activeMode === 'hyperion') {
+        updateBriUI(pct, isDiscrete);
+        if (!isSystemOn && pct > 0) {
+          await switchMode('hyperion');
+        }
+        return;
+      }
+
+      if (pct === 0) {
+        await powerOffAll();
+        return;
+      }
+
+      manualOff = false;
+      cancelOffFade();
+      const wasOff = !isSystemOn;
+      isSystemOn = true;
+      lastWledBriPct = pct;
+      lastWledRgb = [...targetRgb];
+      cfg.lastBriPct = pct;
+      renderPowerBtn();
+      updateBriUI(pct, isDiscrete);
+
+      const outRgb = applyCalibration(targetRgb);
+      lastSentOutputRgb = [...outRgb];
+
+      const rawBri = pctToWledBri(pct);
+      lastWledRawBri = rawBri;
+      const ttVal = getTransitionTenths(isDiscrete);
+      const payload = {
+        on: true,
+        bri: rawBri,
+        tt: ttVal
+      };
+      if (isDiscrete) {
+        payload.transition = ttVal;
+        scheduleRemoteCfgSave();
+      }
+      if (wasOff) {
+        payload.lor = 1;
+        payload.seg = [{ id: 0, bri: 255, frz: false, fx: 0, col: [outRgb] }];
+      }
+
+      if (isDiscrete) {
+        await sendWledImmediate(payload);
+      } else {
+        sendWledRealtime(payload);
+      }
+    }
+
+    const briSlider = $('briSlider');
+    briSlider.addEventListener('pointerdown', () => { activePointerLocks++; });
+    briSlider.addEventListener('touchstart', () => {}, { passive: true });
+    briSlider.addEventListener('input', e => {
+      setBrightness(Number(e.target.value), false);
+    });
+    briSlider.addEventListener('change', e => {
+      setBrightness(Number(e.target.value), true);
+    });
+
+    window.addEventListener('pointerup', () => { activePointerLocks = Math.max(0, activePointerLocks - 1); });
+    window.addEventListener('pointercancel', () => { activePointerLocks = Math.max(0, activePointerLocks - 1); });
+
+    // =========================================================================
+    // WLED WEBSOCKET + HTTP STATE SYNC (WITH ECHO SUPPRESSION)
+    // =========================================================================
+    function handleWledStatePayload(data, skipModeLogic = false) {
+      if (!data) return;
+      wledOnline = true;
+      wledChecked = true;
+      evaluateOfflineOverlay();
+
+      const info = data.info || {};
+      const state = data.state || {};
+      const isLiveNow = Boolean(info.live);
+      const isWledOnNow = Boolean(state.on);
+      const briRaw = Number(state.bri ?? 0);
+
+      wledLive = isLiveNow;
+      wledOn = isWledOnNow;
+      setPillStatus('wledPill', isLiveNow ? 'live' : 'ok');
+      updateModeStatusLabels();
+
+      const pwrMa = isWledOnNow ? Math.max(0, Math.round(Number(info.leds?.pwr) || 0)) : 0;
+      const pwrW = ((pwrMa / 1000) * 12).toFixed(1);
+      $('pwrReadout').textContent = isMqttMode ? 'MQTT Felhő' : `${pwrMa} mA · ${pwrW} W`;
+
+      if (!isMqttMode && isWledOnNow && pwrMa >= loadedMaxPwr * 0.92 && Number(info.leds?.fps) > 0 && Number(info.leds?.fps) < 20) {
+        triggerPwrProtection('auto');
+      }
+
+      if (skipModeLogic) return;
+      if (activePointerLocks > 0 || Date.now() < ignoreIncomingUntil) return;
+
+      if (isLiveNow) {
+        if (hypWaitForImage && !hypHasRealImage) return;
+        manualOff = false;
+        isSystemOn = true;
+        renderPowerBtn();
+        if (activeMode !== 'hyperion') {
+          applyModeUI('hyperion', true);
+          saveUnifiedState({ mode: 'hyperion' });
+        }
+        updateBriUI(masterBriPct, false);
+        return;
+      }
+
+      if (activeMode === 'hyperion') {
+        if (hypOnline && hypComps.LEDDEVICE && hypHasActiveSource) {
+          isSystemOn = true;
+          renderPowerBtn();
+          updateModeStatusLabels();
+          return;
+        }
+        if (manualOff) {
+          isSystemOn = false;
+          renderPowerBtn();
+          updateBriUI(0, false);
+          return;
+        }
+      }
+
+      isSystemOn = isWledOnNow;
+      renderPowerBtn();
+
+      if (activeMode !== 'wled' && !hypComps.LEDDEVICE) {
+        applyModeUI('wled', true);
+        saveUnifiedState({ mode: 'wled' });
+      }
+
+      if (isWledOnNow && briRaw > 0) {
+        lastWledRawBri = briRaw;
+        const wPct = wledBriToPct(briRaw);
+        if (Math.abs(wPct - masterBriPct) >= 2) {
+          masterBriPct = wPct;
+          lastWledBriPct = wPct;
+          cfg.lastBriPct = wPct;
+          saveUnifiedState({ masterBriPct: wPct });
+        }
+        if (Number($('briSlider').value) !== masterBriPct) {
+          updateBriUI(masterBriPct, false);
+        }
+      } else if (!isWledOnNow) {
+        if (briRaw > 0) {
+          lastWledRawBri = briRaw;
+          lastWledBriPct = wledBriToPct(briRaw);
+          cfg.lastBriPct = lastWledBriPct;
+        }
+        updateBriUI(0, false);
+      }
+
+      const tr = Number(state.transition);
+      if (!startupTrSynced) {
+        startupTrSynced = true;
+        const savedTr = Math.max(2, Math.min(30, Math.round(cfg.transitionSec * 10)));
+        if (isProxyMode && Number.isFinite(tr) && tr !== savedTr) {
+          syncTransitionToWled(cfg.transitionSec);
+        }
+      } else if (Number.isFinite(tr) && tr >= 2 && tr <= 30) {
+        const sec = Number((tr / 10).toFixed(1));
+        if (Math.abs(sec - cfg.transitionSec) >= 0.05) {
+          cfg.transitionSec = sec;
+          persistLocalCfg();
+          $('inTransSec').value = sec;
+        }
+      }
+
+      // Sync color only if externally changed beyond calibration/rounding tolerance (±2)
+      const col = state.seg?.[0]?.col?.[0];
+      if (Array.isArray(col) && col.length >= 3 && (col[0] + col[1] + col[2] > 0)) {
+        const [r, g, b] = col;
+        const delta = Math.max(
+          Math.abs(r - lastSentOutputRgb[0]),
+          Math.abs(g - lastSentOutputRgb[1]),
+          Math.abs(b - lastSentOutputRgb[2])
+        );
+        if (delta > 2) {
+          lastSentOutputRgb = [r, g, b];
+          targetRgb = invertCalibration([r, g, b]);
+          saveUnifiedState({ targetRgb });
+          updateColorUI();
+          syncAmbientTheme(Number($('briSlider').value));
+        }
+      }
+    }
+
+    function connectWledWs() {
+      clearTimeout(wledWsTimer);
+      if (wledWs) {
+        try {
+          wledWs.onopen = wledWs.onmessage = wledWs.onclose = wledWs.onerror = null;
+          wledWs.close();
+        } catch {}
+      }
+
+      try {
+        const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const ws = new WebSocket(`${wsProto}//${location.host}/ws`);
+        wledWs = ws;
+
+        wledWsTimer = setTimeout(() => {
+          if (ws.readyState !== 1) {
+            try { ws.close(); } catch {}
+            fetchWledHttpState();
+          }
+        }, 2500);
+
+        ws.onopen = () => {
+          clearTimeout(wledWsTimer);
+          ws.send(JSON.stringify({ v: true }));
+        };
+
+        ws.onmessage = ev => {
+          try {
+            const msg = JSON.parse(ev.data);
+            if (msg.state || msg.info) {
+              handleWledStatePayload(msg);
+            }
+          } catch {}
+        };
+
+        ws.onclose = ws.onerror = () => {
+          if (wledWs === ws) {
+            wledWs = null;
+            fetchWledHttpState();
+          }
+        };
+      } catch {
+        wledWs = null;
+        fetchWledHttpState();
+      }
+    }
+
+    async function fetchWledHttpState(skipModeLogic = false) {
+      if (httpPollInFlight && !skipModeLogic) return null;
+      httpPollInFlight = true;
+      const c = new AbortController();
+      const t = setTimeout(() => c.abort(), 2200);
+      try {
+        const res = await fetch('/json/si', { cache: 'no-store', signal: c.signal });
+        clearTimeout(t);
+        if (!res.ok) throw new Error();
+        const data = await res.json();
+        handleWledStatePayload(data, skipModeLogic);
+        return data;
+      } catch {
+        clearTimeout(t);
+        wledOnline = false;
+        wledChecked = true;
+        wledLive = false;
+        setPillStatus('wledPill', 'err');
+        evaluateOfflineOverlay();
+        return null;
+      } finally {
+        httpPollInFlight = false;
+      }
+    }
+
+    // =========================================================================
+    // CLOUD MQTT TRANSPORT (CGNAT-FREE REMOTE CONTROL)
+    // =========================================================================
+    function isPrivateOrLocalHost(host) {
+      if (!host) return false;
+      const h = host.toLowerCase();
+      if (h === 'localhost' || h === '127.0.0.1' || h === '::1' || h.endsWith('.local')) return true;
+      if (/^192\.168\.\d+\.\d+$/.test(h)) return true;
+      if (/^10\.\d+\.\d+\.\d+$/.test(h)) return true;
+      const m172 = h.match(/^172\.(\d+)\.\d+\.\d+$/);
+      if (m172 && Number(m172[1]) >= 16 && Number(m172[1]) <= 31) return true;
+      return false;
+    }
+
+    function shouldUseMqttMode() {
+      if (!cfg.mqttEnabled || !cfg.mqttWsUrl || !cfg.mqttTopic) return false;
+      if (importedMqttFromHash) return true;
+      if (location.protocol === 'file:') return true;
+      try {
+        const sp = new URLSearchParams(location.search);
+        if (sp.get('mqtt') === '1') return true;
+      } catch {}
+      if (!isPrivateOrLocalHost(location.hostname)) return true;
+      return false;
+    }
+
+    function loadMqttLibrary() {
+      if (window.mqtt && typeof window.mqtt.connect === 'function') {
+        return Promise.resolve(window.mqtt);
+      }
+      if (mqttLibPromise) return mqttLibPromise;
+      mqttLibPromise = new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js';
+        s.async = true;
+        const timer = setTimeout(() => {
+          mqttLibPromise = null;
+          reject(new Error('MQTT könyvtár időtúllépés'));
+        }, 8000);
+        s.onload = () => {
+          clearTimeout(timer);
+          if (window.mqtt && typeof window.mqtt.connect === 'function') {
+            resolve(window.mqtt);
+          } else {
+            mqttLibPromise = null;
+            reject(new Error('MQTT könyvtár betöltése sikertelen'));
+          }
+        };
+        s.onerror = () => {
+          clearTimeout(timer);
+          mqttLibPromise = null;
+          reject(new Error('MQTT könyvtár hálózati hiba'));
+        };
+        document.head.appendChild(s);
+      });
+      return mqttLibPromise;
+    }
+
+    function parseWledXmlState(xmlStr) {
+      if (typeof xmlStr !== 'string' || !xmlStr.includes('<')) return null;
+      if (typeof DOMParser !== 'undefined') {
+        try {
+          const doc = new DOMParser().parseFromString(xmlStr, 'text/xml');
+          const acEl = doc.querySelector('ac');
+          if (!acEl) return null;
+          const ac = Math.max(0, Math.min(255, Math.round(Number(acEl.textContent) || 0)));
+          const clEls = Array.from(doc.querySelectorAll('cl'));
+          const rgb = clEls.length >= 3
+            ? [0, 1, 2].map(i => Math.max(0, Math.min(255, Math.round(Number(clEls[i].textContent) || 0))))
+            : [...lastSentOutputRgb];
+          const fxEl = doc.querySelector('fx');
+          const fx = fxEl ? Math.max(0, Math.round(Number(fxEl.textContent) || 0)) : 0;
+          return { on: ac > 0, bri: ac, rgb, fx };
+        } catch {}
+      }
+      const acMatch = xmlStr.match(/<ac>\s*(\d+)\s*<\/ac>/i);
+      if (!acMatch) return null;
+      const ac = Math.max(0, Math.min(255, Math.round(Number(acMatch[1]) || 0)));
+      const clMatches = Array.from(xmlStr.matchAll(/<cl>\s*(\d+)\s*<\/cl>/gi)).map(m => Number(m[1]));
+      const rgb = clMatches.length >= 3
+        ? clMatches.slice(0, 3).map(v => Math.max(0, Math.min(255, Math.round(v || 0))))
+        : [...lastSentOutputRgb];
+      const fxMatch = xmlStr.match(/<fx>\s*(\d+)\s*<\/fx>/i);
+      const fx = fxMatch ? Math.max(0, Math.round(Number(fxMatch[1]) || 0)) : 0;
+      return { on: ac > 0, bri: ac, rgb, fx };
+    }
+
+    function publishWledMqtt(payload) {
+      if (!mqttClient || !mqttConnected || !cfg.mqttTopic) return false;
+      try {
+        mqttClient.publish(`${cfg.mqttTopic}/api`, JSON.stringify(payload), { qos: 0 });
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    function disconnectWledMqtt() {
+      mqttConnected = false;
+      if (mqttClient) {
+        try {
+          mqttClient.removeAllListeners?.();
+          mqttClient.end(true);
+        } catch {}
+        mqttClient = null;
+      }
+    }
+
+    async function connectWledMqtt() {
+      if (!cfg.mqttWsUrl || !cfg.mqttTopic) return;
+      isMqttMode = true;
+      activeMode = 'wled';
+      applyModeUI('wled', true);
+      syncSettingsAndCalUI();
+      $('pwrReadout').textContent = 'MQTT Felhő';
+
+      mqttStatusText = 'MQTT: Kapcsolódás...';
+      evaluateOfflineOverlay();
+      disconnectWledMqtt();
+
+      let mqttLib;
+      try {
+        mqttLib = await loadMqttLibrary();
+      } catch {
+        mqttConnected = false;
+        wledOnline = false;
+        wledChecked = true;
+        mqttStatusText = 'MQTT könyvtár betöltése sikertelen';
+        setPillStatus('wledPill', 'err');
+        evaluateOfflineOverlay();
+        return;
+      }
+
+      const topic = cfg.mqttTopic.replace(/\/+$/, '');
+      const opts = {
+        clientId: 'wled-panel-' + Math.random().toString(16).slice(2, 10),
+        reconnectPeriod: 3000,
+        connectTimeout: 8000,
+        clean: true
+      };
+      if (cfg.mqttUser) opts.username = cfg.mqttUser;
+      if (cfg.mqttPass) opts.password = cfg.mqttPass;
+
+      try {
+        const client = mqttLib.connect(cfg.mqttWsUrl, opts);
+        mqttClient = client;
+
+        client.on('connect', () => {
+          if (mqttClient !== client) return;
+          mqttConnected = true;
+          mqttStatusText = 'MQTT csatlakozva, várakozás ESP32-re...';
+          client.subscribe([`${topic}/status`, `${topic}/v`, `${topic}/g`, `${topic}/c`], err => {
+            if (!err) {
+              publishWledMqtt({ v: true });
+            }
+          });
+          setTimeout(() => {
+            if (mqttClient === client && mqttConnected && !wledChecked) {
+              wledOnline = true;
+              wledChecked = true;
+              setPillStatus('wledPill', 'ok');
+              evaluateOfflineOverlay();
+            }
+          }, 2500);
+        });
+
+        client.on('message', (msgTopic, buf) => {
+          if (mqttClient !== client) return;
+          const payload = buf ? buf.toString() : '';
+
+          if (msgTopic === `${topic}/status`) {
+            const st = payload.trim().toLowerCase();
+            if (st === 'offline') {
+              wledOnline = false;
+              wledChecked = true;
+              mqttStatusText = 'ESP32 offline (MQTT)';
+              setPillStatus('wledPill', 'err');
+              evaluateOfflineOverlay();
+            } else if (st === 'online') {
+              wledOnline = true;
+              wledChecked = true;
+              mqttStatusText = '';
+              setPillStatus('wledPill', 'ok');
+              evaluateOfflineOverlay();
+              publishWledMqtt({ v: true });
+            }
+            return;
+          }
+
+          if (msgTopic === `${topic}/v`) {
+            const parsed = parseWledXmlState(payload);
+            if (parsed) {
+              mqttStatusText = '';
+              handleWledStatePayload({
+                state: {
+                  on: parsed.on,
+                  bri: parsed.bri,
+                  seg: [{ id: 0, fx: parsed.fx, col: [parsed.rgb] }]
+                },
+                info: { live: false, leds: { pwr: 0 } }
+              });
+            }
+            return;
+          }
+
+          if (msgTopic === `${topic}/g`) {
+            const bri = Math.max(0, Math.min(255, Math.round(Number(payload) || 0)));
+            mqttStatusText = '';
+            handleWledStatePayload({
+              state: { on: bri > 0, bri, seg: [{ id: 0, col: [lastSentOutputRgb] }] },
+              info: { live: false, leds: { pwr: 0 } }
+            });
+            return;
+          }
+
+          if (msgTopic === `${topic}/c`) {
+            const m = payload.trim().match(/^#?([0-9a-f]{6})$/i);
+            if (m) {
+              const n = parseInt(m[1], 16);
+              const rgb = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+              mqttStatusText = '';
+              handleWledStatePayload({
+                state: {
+                  on: isSystemOn,
+                  bri: pctToWledBri(masterBriPct),
+                  seg: [{ id: 0, col: [rgb] }]
+                },
+                info: { live: false, leds: { pwr: 0 } }
+              });
+            }
+          }
+        });
+
+        client.on('close', () => {
+          if (mqttClient !== client) return;
+          mqttConnected = false;
+          wledOnline = false;
+          wledChecked = true;
+          mqttStatusText = 'MQTT kapcsolat megszakadt';
+          setPillStatus('wledPill', 'err');
+          evaluateOfflineOverlay();
+        });
+
+        client.on('offline', () => {
+          if (mqttClient !== client) return;
+          mqttConnected = false;
+          wledOnline = false;
+          wledChecked = true;
+          mqttStatusText = 'MQTT offline';
+          setPillStatus('wledPill', 'err');
+          evaluateOfflineOverlay();
+        });
+
+        client.on('error', () => {
+          if (mqttClient !== client) return;
+          mqttConnected = false;
+          wledOnline = false;
+          wledChecked = true;
+          mqttStatusText = 'MQTT hitelesítési / kapcsolati hiba';
+          setPillStatus('wledPill', 'err');
+          evaluateOfflineOverlay();
+        });
+      } catch {
+        mqttConnected = false;
+        wledOnline = false;
+        wledChecked = true;
+        mqttStatusText = 'MQTT csatlakozási hiba';
+        setPillStatus('wledPill', 'err');
+        evaluateOfflineOverlay();
+      }
+    }
+
+    async function copyMqttShareUrl() {
+      const wsUrl = $('inMqttWsUrl').value.trim() || cfg.mqttWsUrl;
+      const topic = $('inMqttTopic').value.trim().replace(/\/+$/, '') || cfg.mqttTopic;
+      const user = $('inMqttUser').value.trim();
+      const pass = $('inMqttPass').value;
+      if (!user && !pass) {
+        showToast('Előbb add meg az MQTT tokent / felhasználót');
+        return;
+      }
+      if (location.protocol === 'file:') {
+        showToast('Helyi file:// megnyitásnál töltsd fel előbb tárhelyre');
+        return;
+      }
+      const payload = { u: wsUrl, t: topic, usr: user, pwd: pass };
+      const hash = '#mqtt=' + encodeURIComponent(btoa(JSON.stringify(payload)));
+      const shareUrl = `${location.origin}${location.pathname}${hash}`;
+      try {
+        await navigator.clipboard.writeText(shareUrl);
+        showToast('Mobil MQTT link másolva!');
+      } catch {
+        prompt('Másold ki ezt a linket:', shareUrl);
+      }
+    }
+
+    // =========================================================================
+    // HYPERION WEBSOCKET (LAN OR /hyperion-ws PROXY TUNNEL)
+    // =========================================================================
+    function markHyperionOffline() {
+      clearTimeout(hypTimer);
+      stopHypLedStream();
+      hypOnline = false;
+      hypChecked = true;
+      hypComps.LEDDEVICE = false;
+      hypHasActiveSource = false;
+      hypHasRealImage = false;
+      hypWaitForImage = false;
+      setPillStatus('hypPill', 'warn');
+      if (activeMode === 'hyperion' && !manualOff && wledOnline) {
+        restoreWledFromHyperion();
+      } else {
+        updateModeStatusLabels();
+      }
+      evaluateOfflineOverlay();
+    }
+
+    function getHyperionWsUrl() {
+      if (isProxyMode && proxyMeta?.hyperionWs) {
+        const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+        return `${wsProto}//${location.host}${proxyMeta.hyperionWs}`;
+      }
+      return `ws://${cfg.hypIp}:${cfg.hypPort}`;
+    }
+
+    function evaluateHyperionSignalChange() {
+      if (hypComps.LEDDEVICE && hypHasActiveSource) {
+        if (activeMode === 'wled' && !manualOff && !hypWaitForImage) {
+          updateLastWledSnapshot();
+          hypWaitForImage = true;
+          hypHasRealImage = false;
+          updateModeStatusLabels();
+          startHypLedStream();
+        } else if (hypWaitForImage && !hypHasRealImage) {
+          startHypLedStream();
+        }
+      } else if (activeMode === 'hyperion' && !manualOff) {
+        restoreWledFromHyperion();
+      } else if (hypWaitForImage && !hypHasActiveSource) {
+        hypWaitForImage = false;
+        hypHasRealImage = false;
+        stopHypLedStream();
+        updateModeStatusLabels();
+      }
+    }
+
+    function connectHyperion() {
+      clearTimeout(hypTimer);
+      stopHypLedStream();
+      if (hypWs) {
+        try {
+          hypWs.onopen = hypWs.onmessage = hypWs.onclose = hypWs.onerror = null;
+          hypWs.close();
+        } catch {}
+      }
+
+      try {
+        const ws = new WebSocket(getHyperionWsUrl());
+        hypWs = ws;
+
+        hypTimer = setTimeout(() => {
+          if (ws.readyState !== 1) {
+            try { ws.close(); } catch {}
+            markHyperionOffline();
+          }
+        }, 2500);
+
+        ws.onopen = () => {
+          clearTimeout(hypTimer);
+          hypOnline = true;
+          hypChecked = true;
+          setPillStatus('hypPill', 'ok');
+          updateModeStatusLabels();
+          evaluateOfflineOverlay();
+          ws.send(JSON.stringify({
+            command: 'serverinfo',
+            subscribe: ['components-update', 'adjustment-update', 'priorities-update']
+          }));
+        };
+
+        ws.onmessage = ev => {
+          try {
+            const msg = JSON.parse(ev.data);
+            if (msg.command === 'serverinfo' && msg.info) {
+              (msg.info.components || []).forEach(c => { hypComps[c.name] = c.enabled; });
+              hypHasActiveSource = hasActiveHyperionPriority(msg.info.priorities);
+              renderHypSwitches();
+              evaluateHyperionSignalChange();
+              updateModeStatusLabels();
+
+              const hb = msg.info.adjustment?.[0]?.brightness;
+              if (hb != null) {
+                hypBri = Number(hb);
+                if (activeMode === 'hyperion' && !hypRampTimer && activePointerLocks === 0 && Date.now() >= ignoreIncomingUntil) {
+                  masterBriPct = hypBri;
+                  saveUnifiedState({ masterBriPct: hypBri });
+                  if (isSystemOn) updateBriUI(hypBri, false);
+                }
+              }
+            } else if (msg.command === 'components-update' && msg.data) {
+              hypComps[msg.data.name] = msg.data.enabled;
+              renderHypSwitches();
+              if (msg.data.name === 'LEDDEVICE') {
+                evaluateHyperionSignalChange();
+              }
+              updateModeStatusLabels();
+            } else if (msg.command === 'priorities-update' && msg.data) {
+              hypHasActiveSource = hasActiveHyperionPriority(msg.data.priorities);
+              evaluateHyperionSignalChange();
+              updateModeStatusLabels();
+            } else if (msg.command === 'ledcolors-ledstream-update' && msg.result && Array.isArray(msg.result.leds)) {
+              let maxCh = 0;
+              const arr = msg.result.leds;
+              for (let i = 0; i < arr.length; i++) {
+                if (arr[i] > maxCh) maxCh = arr[i];
+                if (maxCh >= 12) break;
+              }
+              if (maxCh >= 12 && hypWaitForImage && hypComps.LEDDEVICE && hypHasActiveSource) {
+                hypHasRealImage = true;
+                executeSmoothHypTakeover(++opSeq);
+              }
+            } else if (msg.command === 'adjustment-update' && msg.data?.[0]?.brightness != null) {
+              const hb = Number(msg.data[0].brightness);
+              hypBri = hb;
+              if (activeMode === 'hyperion' && !hypRampTimer && activePointerLocks === 0 && Date.now() >= ignoreIncomingUntil) {
+                masterBriPct = hb;
+                saveUnifiedState({ masterBriPct: hb });
+                if (isSystemOn) updateBriUI(hb, false);
+              }
+            }
+          } catch {}
+        };
+
+        ws.onclose = ws.onerror = () => {
+          if (hypWs === ws) {
+            markHyperionOffline();
+          }
+        };
+      } catch {
+        markHyperionOffline();
+      }
+    }
+
+    function renderHypSwitches() {
+      [
+        ['swLed', 'LEDDEVICE'],
+        ['swSmooth', 'SMOOTHING'],
+        ['swBlack', 'BLACKBORDER']
+      ].forEach(([id, key]) => {
+        $(id).classList.toggle('on', Boolean(hypComps[key]));
+      });
+    }
+
+    function toggleHypComp(name) {
+      if (activeMode !== 'hyperion') return;
+      markUserCommand(1200);
+      const nextState = !hypComps[name];
+      if (!sendHyp({ command: 'componentstate', componentstate: { component: name, state: nextState } })) {
+        showToast('Hyperion offline');
+      } else if (name === 'LEDDEVICE' && !nextState) {
+        switchMode('wled');
+      }
+    }
+
+    function clearHypEffects() {
+      if (activeMode !== 'hyperion') return;
+      if (sendHyp({ command: 'clear', priority: -1 })) showToast('Prioritás törölve');
+    }
+
+    // =========================================================================
+    // COLOR MATH, HIDPI COLOR WHEEL & CALIBRATION CONTROLS
+    // =========================================================================
+    function rgbToHexNoHash(r, g, b) {
+      return [r, g, b].map(x => Math.max(0, Math.min(255, Math.round(x))).toString(16).padStart(2, '0')).join('').toUpperCase();
+    }
+
+    function rgbToHex(r, g, b) {
+      return '#' + rgbToHexNoHash(r, g, b);
+    }
+
+    function hexToRgb(hex) {
+      const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex.trim());
+      return m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : null;
+    }
+
+    function hsvToRgb(h, s, v) {
+      const c = v * s;
+      const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+      const m = v - c;
+      let r = 0, g = 0, b = 0;
+      if (h < 60) [r, g, b] = [c, x, 0];
+      else if (h < 120) [r, g, b] = [x, c, 0];
+      else if (h < 180) [r, g, b] = [0, c, x];
+      else if (h < 240) [r, g, b] = [0, x, c];
+      else if (h < 300) [r, g, b] = [x, 0, c];
+      else [r, g, b] = [c, 0, x];
+      return [Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((b + m) * 255)];
+    }
+
+    function rgbToHsv(r, g, b) {
+      r /= 255; g /= 255; b /= 255;
+      const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+      let h = 0;
+      const s = max === 0 ? 0 : d / max;
+      const v = max;
+      if (d !== 0) {
+        if (max === r) h = 60 * (((g - b) / d) % 6);
+        else if (max === g) h = 60 * (((b - r) / d) + 2);
+        else h = 60 * (((r - g) / d) + 4);
+      }
+      if (h < 0) h += 360;
+      return { h, s, v };
+    }
+
+    function kelvinToRgb(k) {
+      const temp = Math.max(1000, Math.min(12000, k)) / 100;
+      let r, g, b;
+      if (temp <= 66) {
+        r = 255;
+        g = 99.4708025861 * Math.log(temp) - 161.1195681661;
+        b = temp <= 19 ? 0 : 138.5177312231 * Math.log(temp - 10) - 305.0447927307;
+      } else {
+        r = 329.698727446 * Math.pow(temp - 60, -0.1332047592);
+        g = 288.1221695283 * Math.pow(temp - 60, -0.0755148492);
+        b = 255;
+      }
+      return [
+        Math.max(0, Math.min(255, Math.round(r))),
+        Math.max(0, Math.min(255, Math.round(g))),
+        Math.max(0, Math.min(255, Math.round(b)))
+      ];
+    }
+
+    const wheelCanvas = $('colorWheel');
+    const wheelCtx = wheelCanvas.getContext('2d');
+
+    function drawColorWheel() {
+      const rect = $('wheelWrap').getBoundingClientRect();
+      const cssSize = Math.max(160, Math.round(rect.width || 220));
+      const dpr = Math.min(3, window.devicePixelRatio || 1);
+      const pxSize = Math.round(cssSize * dpr);
+      if (wheelCanvas.width !== pxSize || wheelCanvas.height !== pxSize) {
+        wheelCanvas.width = pxSize;
+        wheelCanvas.height = pxSize;
+      }
+
+      const half = pxSize / 2;
+      const img = wheelCtx.createImageData(pxSize, pxSize);
+      const data = img.data;
+      const aaWidth = Math.max(1.5, dpr * 1.2);
+
+      for (let y = 0; y < pxSize; y++) {
+        for (let x = 0; x < pxSize; x++) {
+          const dx = x - half + 0.5;
+          const dy = y - half + 0.5;
+          const dist = Math.sqrt(dx * dx + dy * dy);
+          if (dist <= half) {
+            let angle = Math.atan2(dy, dx) * (180 / Math.PI);
+            if (angle < 0) angle += 360;
+            const sat = Math.min(1, dist / half);
+            const [r, g, b] = hsvToRgb(angle, sat, 1);
+            const idx = (y * pxSize + x) * 4;
+            data[idx] = r;
+            data[idx + 1] = g;
+            data[idx + 2] = b;
+            data[idx + 3] = dist > half - aaWidth
+              ? Math.max(0, Math.min(255, Math.round(((half - dist) / aaWidth) * 255)))
+              : 255;
+          }
+        }
+      }
+      wheelCtx.putImageData(img, 0, 0);
+    }
+
+    function updateWheelCursorFromRgb(r, g, b) {
+      const { h, s } = rgbToHsv(r, g, b);
+      const rad = h * (Math.PI / 180);
+      const pctDist = Math.min(1, Math.max(0, s)) * 50;
+      $('wheelCursor').style.left = (50 + Math.cos(rad) * pctDist) + '%';
+      $('wheelCursor').style.top = (50 + Math.sin(rad) * pctDist) + '%';
+    }
+
+    function updateColorUI() {
+      const [r, g, b] = targetRgb;
+      document.documentElement.style.setProperty('--cur-rgb', `${r}, ${g}, ${b}`);
+      $('hexInput').value = rgbToHex(r, g, b);
+      $('rSlider').value = r; $('rVal').textContent = r;
+      $('gSlider').value = g; $('gVal').textContent = g;
+      $('bSlider').value = b; $('bVal').textContent = b;
+      updateWheelCursorFromRgb(r, g, b);
+    }
+
+    function sendCurrentColorToWled(isDiscrete = false, forceImmediate = false) {
+      if (activeMode !== 'wled') return;
+      markUserCommand(1200);
+      cancelOffFade();
+      manualOff = false;
+      lastWledRgb = [...targetRgb];
+      saveUnifiedState({ mode: 'wled', targetRgb });
+
+      const outRgb = applyCalibration(targetRgb);
+      lastSentOutputRgb = [...outRgb];
+
+      if (!isSystemOn) {
+        const restoreBri = masterBriPct > 0 ? masterBriPct : loadUnifiedState().lastNonZeroBriPct;
+        masterBriPct = restoreBri;
+        isSystemOn = true;
+        renderPowerBtn();
+        updateBriUI(restoreBri, true);
+        const ttVal = getTransitionTenths(true);
+        const rawBri = pctToWledBri(restoreBri);
+        lastWledRawBri = rawBri;
+        const payload = {
+          on: true,
+          lor: 1,
+          bri: rawBri,
+          transition: ttVal,
+          tt: ttVal,
+          seg: [{ id: 0, bri: 255, frz: false, fx: 0, col: [outRgb] }]
+        };
+        if (isDiscrete || forceImmediate) sendWledImmediate(payload);
+        else sendWledRealtime(payload);
+        return;
+      }
+
+      syncAmbientTheme(Number($('briSlider').value));
+      const ttVal = getTransitionTenths(isDiscrete);
+      const payload = isDiscrete
+        ? {
+            on: true,
+            transition: ttVal,
+            tt: ttVal,
+            seg: [{ id: 0, col: [outRgb] }]
+          }
+        : {
+            on: true,
+            tt: ttVal,
+            seg: [{ id: 0, col: [outRgb] }]
+          };
+      if (isDiscrete || forceImmediate) sendWledImmediate(payload);
+      else sendWledRealtime(payload);
+    }
+
+    function setColor(r, g, b, send = true, isDiscrete = false, forceImmediate = false) {
+      targetRgb = [
+        Math.max(0, Math.min(255, Math.round(r))),
+        Math.max(0, Math.min(255, Math.round(g))),
+        Math.max(0, Math.min(255, Math.round(b)))
+      ];
+      updateColorUI();
+      if (send) sendCurrentColorToWled(isDiscrete, forceImmediate);
+    }
+
+    function handleWheelPointer(e, send = true, isDiscrete = false, forceImmediate = false) {
+      if (activeMode !== 'wled') return;
+      const rect = wheelCanvas.getBoundingClientRect();
+      const radius = rect.width / 2;
+      if (!radius) return;
+      const dx = (e.clientX - rect.left) - radius;
+      const dy = (e.clientY - rect.top) - radius;
+      const dist = Math.min(radius, Math.sqrt(dx * dx + dy * dy));
+      let angle = Math.atan2(dy, dx) * (180 / Math.PI);
+      if (angle < 0) angle += 360;
+      const [r, g, b] = hsvToRgb(angle, dist / radius, 1);
+      setColor(r, g, b, send, isDiscrete, forceImmediate);
+    }
+
+    let isDraggingWheel = false;
+    let wheelDidDrag = false;
+    let wheelDownPos = { x: 0, y: 0 };
+
+    wheelCanvas.addEventListener('pointerdown', e => {
+      if (activeMode !== 'wled') return;
+      isDraggingWheel = true;
+      wheelDidDrag = false;
+      wheelDownPos = { x: e.clientX, y: e.clientY };
+      activePointerLocks++;
+      wheelCanvas.setPointerCapture(e.pointerId);
+      handleWheelPointer(e, false, false, false);
+    });
+    wheelCanvas.addEventListener('pointermove', e => {
+      if (!isDraggingWheel) return;
+      if (!wheelDidDrag && Math.hypot(e.clientX - wheelDownPos.x, e.clientY - wheelDownPos.y) > 4) {
+        wheelDidDrag = true;
+      }
+      if (wheelDidDrag) {
+        handleWheelPointer(e, true, false, false);
+      }
+    });
+    wheelCanvas.addEventListener('pointerup', e => {
+      if (!isDraggingWheel) return;
+      isDraggingWheel = false;
+      if (!wheelDidDrag) {
+        handleWheelPointer(e, true, true, true);
+      } else {
+        handleWheelPointer(e, true, false, true);
+      }
+    });
+    wheelCanvas.addEventListener('pointercancel', () => { isDraggingWheel = false; wheelDidDrag = false; });
+
+    function applyKelvinPreset(k) {
+      $('kelvinSlider').value = k;
+      $('kelvinVal').textContent = `${k}K`;
+      const [r, g, b] = kelvinToRgb(k);
+      setColor(r, g, b, true, true);
+    }
+
+    const kelvinSlider = $('kelvinSlider');
+    kelvinSlider.addEventListener('pointerdown', () => { activePointerLocks++; });
+    kelvinSlider.addEventListener('input', e => {
+      const k = +e.target.value;
+      $('kelvinVal').textContent = `${k}K`;
+      const [r, g, b] = kelvinToRgb(k);
+      setColor(r, g, b, true, false);
+    });
+    kelvinSlider.addEventListener('change', e => {
+      const k = +e.target.value;
+      $('kelvinVal').textContent = `${k}K`;
+      const [r, g, b] = kelvinToRgb(k);
+      setColor(r, g, b, true, true);
+    });
+
+    ['r', 'g', 'b'].forEach(ch => {
+      const sl = $(ch + 'Slider');
+      sl.addEventListener('pointerdown', () => { activePointerLocks++; });
+      sl.addEventListener('input', () => {
+        setColor(+$('rSlider').value, +$('gSlider').value, +$('bSlider').value, true, false);
+      });
+      sl.addEventListener('change', () => {
+        setColor(+$('rSlider').value, +$('gSlider').value, +$('bSlider').value, true, true);
+      });
+    });
+
+    $('hexInput').addEventListener('change', e => {
+      const rgb = hexToRgb(e.target.value);
+      if (rgb) setColor(rgb[0], rgb[1], rgb[2], true, true);
+      else $('hexInput').value = rgbToHex(...targetRgb);
+    });
+
+    // Swatches
+    function renderSwatches() {
+      const container = $('swatchList');
+      container.innerHTML = '';
+
+      DEFAULT_SWATCHES.forEach(hex => {
+        const el = document.createElement('button');
+        el.type = 'button';
+        el.className = 'swatch';
+        el.style.background = hex;
+        el.title = hex;
+        el.onclick = () => {
+          const rgb = hexToRgb(hex);
+          if (rgb) setColor(rgb[0], rgb[1], rgb[2], true, true);
+        };
+        container.appendChild(el);
+      });
+
+      cfg.customSwatches.forEach((hex, idx) => {
+        const el = document.createElement('div');
+        el.className = 'swatch custom';
+        el.style.background = hex;
+        el.title = hex;
+        el.onclick = e => {
+          if (e.target.classList.contains('del-x')) return;
+          const rgb = hexToRgb(hex);
+          if (rgb) setColor(rgb[0], rgb[1], rgb[2], true, true);
+        };
+        const del = document.createElement('span');
+        del.className = 'del-x';
+        del.textContent = '×';
+        del.onclick = e => {
+          e.stopPropagation();
+          cfg.customSwatches.splice(idx, 1);
+          renderSwatches();
+          scheduleRemoteCfgSave();
+        };
+        el.appendChild(del);
+        container.appendChild(el);
+      });
+
+      const add = document.createElement('button');
+      add.type = 'button';
+      add.className = 'swatch swatch-add';
+      add.textContent = '+';
+      add.title = 'Aktuális szín mentése';
+      add.onclick = () => {
+        const hex = rgbToHex(...targetRgb);
+        if (!cfg.customSwatches.includes(hex)) {
+          cfg.customSwatches.push(hex);
+          renderSwatches();
+          scheduleRemoteCfgSave();
+          showToast(`Mentve: ${hex}`);
+        }
+      };
+      container.appendChild(add);
+    }
+
+    // =========================================================================
+    // SETTINGS MODAL, BOOTUP PRESET & OFFLINE OVERLAY
+    // =========================================================================
+    let loadedMaxPwr = 1500;
+    let lastProtectAt = 0;
+
+    async function triggerPwrProtection(source = 'auto') {
+      const now = Date.now();
+      if (now - lastProtectAt < 20000) return;
+      lastProtectAt = now;
+
+      const targetMa = loadedMaxPwr || 1500;
+      const halved = Math.max(500, Math.round(targetMa / 2));
+
+      try {
+        if (isProxyMode) {
+          const res = await fetch('/api/led-pwr/protect', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ targetMa })
+          });
+          if (res.ok) {
+            showToast(`Auto védelem: ${halved} → ${targetMa} mA`);
+          }
+        } else {
+          const setLanPwr = async ma => {
+            const cRes = await fetch('/json/cfg', { cache: 'no-store' });
+            if (!cRes.ok) return;
+            const wcfg = await cRes.json();
+            if (wcfg?.hw?.led) {
+              wcfg.hw.led.maxpwr = ma;
+              await fetch('/json/cfg', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ hw: { led: wcfg.hw.led } })
+              });
+            }
+          };
+          await setLanPwr(halved);
+          showToast(`Auto védelem: ${halved} → ${targetMa} mA`);
+          for (let i = 1; i <= 4; i++) {
+            setTimeout(() => {
+              const nextMa = i === 4 ? targetMa : Math.round(halved + (targetMa - halved) * (i / 4));
+              setLanPwr(nextMa).catch(() => {});
+            }, i * 2500);
+          }
+        }
+      } catch {}
+    }
+
+    async function loadMaxPwrSetting() {
+      try {
+        const url = isProxyMode ? '/api/led-pwr' : '/json/cfg';
+        const res = await fetch(url, { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = await res.json();
+        const val = isProxyMode ? Number(data.savedMaxPwr || data.maxpwr) : Number(data?.hw?.led?.maxpwr);
+        if (Number.isFinite(val) && val >= 500 && val <= 5000) {
+          loadedMaxPwr = Math.round(val);
+          $('inMaxPwr').value = loadedMaxPwr;
+        }
+      } catch {}
+    }
+
+    function openSettings() {
+      syncSettingsAndCalUI();
+      $('inMaxPwr').value = loadedMaxPwr;
+      $('settingsModal').classList.add('open');
+      $('settingsBtn').classList.add('active');
+      loadMaxPwrSetting();
+    }
+
+    function closeSettings() {
+      $('settingsModal').classList.remove('open');
+      $('settingsBtn').classList.remove('active');
+    }
+
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape') closeSettings();
+    });
+
+    async function saveSettings() {
+      const tVal = Number($('inTransSec').value);
+      const rawMa = Math.round(Number($('inMaxPwr').value));
+      const nextMa = Number.isFinite(rawMa) ? Math.max(500, Math.min(5000, rawMa)) : loadedMaxPwr;
+      const prevMqttSig = `${cfg.mqttEnabled}|${cfg.mqttWsUrl}|${cfg.mqttTopic}|${cfg.mqttUser}|${cfg.mqttPass}`;
+
+      cfg = sanitizeCfg({
+        ...cfg,
+        hypIp: $('inHypIp').value.trim(),
+        hypPort: Number($('inHypPort').value),
+        transitionSec: Number.isFinite(tVal) ? tVal : cfg.transitionSec,
+        mqttEnabled: $('inMqttEnabled').checked,
+        mqttWsUrl: $('inMqttWsUrl').value.trim(),
+        mqttTopic: $('inMqttTopic').value.trim(),
+        mqttUser: $('inMqttUser').value.trim(),
+        mqttPass: $('inMqttPass').value
+      });
+      const nextMqttSig = `${cfg.mqttEnabled}|${cfg.mqttWsUrl}|${cfg.mqttTopic}|${cfg.mqttUser}|${cfg.mqttPass}`;
+
+      syncSettingsAndCalUI();
+      syncTransitionToWled(cfg.transitionSec);
+      scheduleRemoteCfgSave();
+      closeSettings();
+
+      if (cfg.mqttEnabled && (shouldUseMqttMode() || isMqttMode || (!wledOnline && wledChecked))) {
+        if (nextMqttSig !== prevMqttSig || !mqttConnected) {
+          await connectWledMqtt();
+        }
+        showToast('MQTT beállítások mentve');
+        return;
+      }
+
+      if (!cfg.mqttEnabled && isMqttMode) {
+        disconnectWledMqtt();
+        isMqttMode = false;
+        syncSettingsAndCalUI();
+        manualRetry();
+        showToast('MQTT kikapcsolva, visszatérés LAN-ra');
+        return;
+      }
+
+      if (!isProxyMode && !isMqttMode) connectHyperion();
+
+      if (!isMqttMode && nextMa !== loadedMaxPwr) {
+        try {
+          if (isProxyMode) {
+            const res = await fetch('/api/led-pwr', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ maxpwr: nextMa })
+            });
+            if (res.ok) loadedMaxPwr = nextMa;
+          } else {
+            const cfgRes = await fetch('/json/cfg', { cache: 'no-store' });
+            if (cfgRes.ok) {
+              const wcfg = await cfgRes.json();
+              if (wcfg?.hw?.led) {
+                wcfg.hw.led.maxpwr = nextMa;
+                const postRes = await fetch('/json/cfg', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ hw: { led: wcfg.hw.led } })
+                });
+                if (postRes.ok) loadedMaxPwr = nextMa;
+              }
+            }
+          }
+          showToast(`Mentve (Áramkorlát: ${loadedMaxPwr} mA)`);
+          return;
+        } catch {}
+      }
+      showToast('Beállítások mentve');
+    }
+
+    async function saveBootupPreset() {
+      const bri255 = pctToWledBri(masterBriPct > 0 ? masterBriPct : loadUnifiedState().lastNonZeroBriPct);
+      const outRgb = applyCalibration(targetRgb);
+      const payload = {
+        on: true,
+        bri: bri255,
+        psave: BOOT_PRESET_ID,
+        n: 'Bootup',
+        seg: [{ id: 0, fx: 0, col: [outRgb] }]
+      };
+      if (isMqttMode) {
+        if (publishWledMqtt(payload)) showToast('Bootup alapértelmezett elmentve!');
+        else showToast('MQTT nincs csatlakozva');
+        return;
+      }
+      try {
+        const res = await fetch('/json/state', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if (res.ok) showToast('Bootup alapértelmezett elmentve!');
+        else showToast('Mentés sikertelen');
+      } catch {
+        showToast('WLED nem elérhető');
+      }
+    }
+
+    function evaluateOfflineOverlay() {
+      const screen = $('offlineScreen');
+      const wledDown = (!navigator.onLine) || (wledChecked && !wledOnline) || (isMqttMode && !mqttConnected && !wledOnline);
+      if (wledDown) {
+        const wEl = $('offWledIp');
+        if (!navigator.onLine) {
+          wEl.textContent = 'Nincs hálózat';
+        } else if (isMqttMode) {
+          wEl.textContent = mqttStatusText || `ESP32 offline (MQTT: ${cfg.mqttTopic})`;
+        } else {
+          wEl.textContent = `Ki van kapcsolva (${isProxyMode ? (proxyMeta?.wledIp || '192.168.1.79') : location.host})`;
+        }
+        wEl.className = '';
+        const hEl = $('offHypIp');
+        hEl.textContent = isMqttMode ? 'Távoli mód (MQTT)' : (hypOnline ? 'Elérhető' : 'Offline');
+        hEl.className = hypOnline ? 'is-ok' : '';
+        screen.classList.add('visible');
+      } else {
+        screen.classList.remove('visible');
+      }
+    }
+
+    function manualRetry() {
+      retrySecLeft = 3;
+      $('offlineCountdown').textContent = 'Újracsatlakozás...';
+      if (isMqttMode) {
+        connectWledMqtt();
+        return;
+      }
+      connectWledWs();
+      connectHyperion();
+      fetchWledHttpState();
+    }
+
+    // =========================================================================
+    // PROXY DISCOVERY & WATCHDOG
+    // =========================================================================
+    async function detectProxyMode() {
+      const c = new AbortController();
+      const t = setTimeout(() => c.abort(), 1500);
+      try {
+        const res = await fetch('/proxy-info', { cache: 'no-store', signal: c.signal });
+        clearTimeout(t);
+        if (res.ok) {
+          const info = await res.json();
+          if (info && info.proxy) {
+            isProxyMode = true;
+            proxyMeta = info;
+            $('lanSettingsFields').style.display = 'none';
+            $('lanLinksRow').style.display = 'none';
+            return;
+          }
+        }
+      } catch {
+        clearTimeout(t);
+      }
+      isProxyMode = false;
+    }
+
+    function watchdog() {
+      if (document.visibilityState === 'hidden') return;
+      if (activePointerLocks > 0) return;
+      if (isMqttMode) {
+        if (!mqttClient) connectWledMqtt();
+        return;
+      }
+      if (!hypOnline && (!hypWs || hypWs.readyState > 1)) connectHyperion();
+      if (!wledWs || wledWs.readyState > 1) connectWledWs();
+    }
+
+    setInterval(watchdog, 5000);
+
+    // Live power consumption refresh (every 2.5s when visible & idle)
+    setInterval(() => {
+      if (isMqttMode) return;
+      if (document.visibilityState !== 'visible' || activePointerLocks > 0 || !wledOnline) return;
+      if (wledWs && wledWs.readyState === 1) {
+        try { wledWs.send(JSON.stringify({ v: true })); } catch {}
+      } else {
+        fetchWledHttpState(true);
+      }
+    }, 2500);
+
+    setInterval(() => {
+      if ($('offlineScreen').classList.contains('visible')) {
+        retrySecLeft--;
+        if (retrySecLeft <= 0) {
+          retrySecLeft = 3;
+          if (isMqttMode) {
+            if (!mqttClient || !mqttConnected) connectWledMqtt();
+            else publishWledMqtt({ v: true });
+          } else {
+            fetchWledHttpState();
+            if (!wledWs || wledWs.readyState > 1) connectWledWs();
+          }
+        }
+        $('offlineCountdown').textContent = `Újrapróbálás: ${retrySecLeft} mp...`;
+      } else {
+        retrySecLeft = 3;
+      }
+    }, 1000);
+
+    window.addEventListener('offline', evaluateOfflineOverlay);
+    window.addEventListener('online', manualRetry);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        if (isMqttMode) {
+          if (mqttConnected) publishWledMqtt({ v: true });
+          else connectWledMqtt();
+          return;
+        }
+        if (wledWs && wledWs.readyState === 1) {
+          try { wledWs.send(JSON.stringify({ v: true })); } catch {}
+        } else {
+          connectWledWs();
+        }
+        if (!hypOnline && (!hypWs || hypWs.readyState > 1)) {
+          connectHyperion();
+        }
+      }
+    });
+
+    if (window.ResizeObserver) {
+      new ResizeObserver(() => drawColorWheel()).observe($('wheelWrap'));
+    } else {
+      window.addEventListener('resize', drawColorWheel);
+    }
+
+    // =========================================================================
+    // INIT
+    // =========================================================================
+    (async function init() {
+      syncSettingsAndCalUI();
+      drawColorWheel();
+      updateColorUI();
+      renderSwatches();
+      applyModeUI(activeMode, true);
+      updateBriUI(masterBriPct, false);
+
+      if (shouldUseMqttMode()) {
+        await connectWledMqtt();
+        return;
+      }
+
+      await detectProxyMode();
+      await loadRemoteCfg();
+
+      connectWledWs();
+      connectHyperion();
+      await fetchWledHttpState();
+
+      if (!wledOnline && cfg.mqttEnabled && cfg.mqttWsUrl && cfg.mqttTopic) {
+        await connectWledMqtt();
+      }
+    })();
+  </script>
+</body>
+</html>
