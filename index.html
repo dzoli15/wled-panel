@@ -1194,7 +1194,7 @@
   </div>
 
   <!-- SETTINGS MODAL -->
-  <div id="settingsModal" class="modal-backdrop" onclick="if(event.target===this) closeSettings()">
+  <div id="settingsModal" class="modal-backdrop">
     <div class="modal-card">
       <div class="card-head" style="margin-bottom:0;">
         <h2 class="card-title">Beállítások</h2>
@@ -1829,7 +1829,7 @@
     function updateModeStatusLabels() {
       const hypWaiting = hypWaitForImage || (activeMode === 'hyperion' && isSystemOn && !wledLive && !(hypHasActiveSource && hypHasRealImage));
       const hypTag = isMqttMode
-        ? 'Csak helyi Wi-Fi-n'
+        ? (wledLive ? 'Aktív (TV)' : 'Készenlét (MQTT)')
         : ((activeMode !== 'hyperion' && !hypWaitForImage)
           ? 'Inaktív'
           : (!hypOnline ? 'TV offline' : (hypWaiting ? 'Várakozás TV képre...' : 'Aktív')));
@@ -2133,6 +2133,16 @@
       cancelHypRamp();
 
       if (mode === 'hyperion') {
+        if (isMqttMode) {
+          publishWledMqtt({ lor: 0 });
+          if (wledLive) {
+            activeMode = 'hyperion';
+            applyModeUI('hyperion', false);
+            saveUnifiedState({ mode: 'hyperion' });
+          }
+          showToast('TV (Ambilight) mód engedélyezve');
+          return true;
+        }
         if (!hypOnline) {
           showToast('TV (Hyperion) jelenleg offline');
           return false;
@@ -2354,6 +2364,9 @@
       wledLive = isLiveNow;
       wledOn = isWledOnNow;
       setPillStatus('wledPill', isLiveNow ? 'live' : 'ok');
+      if (isMqttMode) {
+        setPillStatus('hypPill', isLiveNow ? 'live' : 'warn');
+      }
       updateModeStatusLabels();
 
       const pwrMa = isWledOnNow ? Math.max(0, Math.round(Number(info.leds?.pwr) || 0)) : 0;
@@ -2372,9 +2385,18 @@
         manualOff = false;
         isSystemOn = true;
         renderPowerBtn();
+        if (isWledOnNow && briRaw > 0) {
+          lastWledRawBri = briRaw;
+          const wPct = wledBriToPct(briRaw);
+          masterBriPct = wPct;
+          lastWledBriPct = wPct;
+          cfg.lastBriPct = wPct;
+          saveUnifiedState({ mode: 'hyperion', masterBriPct: wPct });
+        } else {
+          saveUnifiedState({ mode: 'hyperion' });
+        }
         if (activeMode !== 'hyperion') {
           applyModeUI('hyperion', true);
-          saveUnifiedState({ mode: 'hyperion' });
         }
         updateBriUI(masterBriPct, false);
         return;
@@ -2406,7 +2428,7 @@
       if (isWledOnNow && briRaw > 0) {
         lastWledRawBri = briRaw;
         const wPct = wledBriToPct(briRaw);
-        if (Math.abs(wPct - masterBriPct) >= 2) {
+        if (Math.abs(wPct - masterBriPct) >= 1) {
           masterBriPct = wPct;
           lastWledBriPct = wPct;
           cfg.lastBriPct = wPct;
@@ -2603,7 +2625,10 @@
             : [...lastSentOutputRgb];
           const fxEl = doc.querySelector('fx');
           const fx = fxEl ? Math.max(0, Math.round(Number(fxEl.textContent) || 0)) : 0;
-          return { on: ac > 0, bri: ac, rgb, fx };
+          const dsEl = doc.querySelector('ds');
+          const ds = dsEl ? (dsEl.textContent || '') : '';
+          const live = /\(live\)\s*$/i.test(ds.trim());
+          return { on: ac > 0, bri: ac, rgb, fx, live };
         } catch {}
       }
       const acMatch = xmlStr.match(/<ac>\s*(\d+)\s*<\/ac>/i);
@@ -2615,7 +2640,22 @@
         : [...lastSentOutputRgb];
       const fxMatch = xmlStr.match(/<fx>\s*(\d+)\s*<\/fx>/i);
       const fx = fxMatch ? Math.max(0, Math.round(Number(fxMatch[1]) || 0)) : 0;
-      return { on: ac > 0, bri: ac, rgb, fx };
+      const dsMatch = xmlStr.match(/<ds>([^<]*)<\/ds>/i);
+      const ds = dsMatch ? dsMatch[1] : '';
+      const live = /\(live\)\s*$/i.test(ds.trim());
+      return { on: ac > 0, bri: ac, rgb, fx, live };
+    }
+
+    function refreshMqttRetainedState() {
+      if (!isMqttMode || !mqttClient || !mqttConnected || !cfg.mqttTopic) return;
+      const topic = cfg.mqttTopic.replace(/\/+$/, '');
+      try {
+        mqttClient.unsubscribe([`${topic}/status`, `${topic}/v`], () => {
+          if (mqttClient && mqttConnected) {
+            mqttClient.subscribe([`${topic}/status`, `${topic}/v`]);
+          }
+        });
+      } catch {}
     }
 
     function publishWledMqtt(payload) {
@@ -2738,7 +2778,7 @@
                   bri: parsed.bri,
                   seg: [{ id: 0, fx: parsed.fx, col: [parsed.rgb] }]
                 },
-                info: { live: false, leds: { pwr: 0 } }
+                info: { live: Boolean(parsed.live), leds: { pwr: 0 } }
               });
             }
             return;
@@ -2749,25 +2789,23 @@
             mqttStatusText = '';
             handleWledStatePayload({
               state: { on: bri > 0, bri, seg: [{ id: 0, col: [lastSentOutputRgb] }] },
-              info: { live: false, leds: { pwr: 0 } }
+              info: { live: wledLive, leds: { pwr: 0 } }
             });
             return;
           }
 
           if (msgTopic === `${topic}/c`) {
             const m = payload.trim().match(/^#?([0-9a-f]{6})$/i);
-            if (m) {
+            if (m && activePointerLocks === 0 && Date.now() >= ignoreIncomingUntil) {
               const n = parseInt(m[1], 16);
               const rgb = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-              mqttStatusText = '';
-              handleWledStatePayload({
-                state: {
-                  on: isSystemOn,
-                  bri: pctToWledBri(masterBriPct),
-                  seg: [{ id: 0, col: [rgb] }]
-                },
-                info: { live: false, leds: { pwr: 0 } }
-              });
+              if (rgb[0] + rgb[1] + rgb[2] > 0) {
+                lastSentOutputRgb = rgb;
+                targetRgb = invertCalibration(rgb);
+                saveUnifiedState({ targetRgb });
+                updateColorUI();
+                syncAmbientTheme(Number($('briSlider').value));
+              }
             }
             return;
           }
@@ -3568,7 +3606,8 @@
       retrySecLeft = 3;
       $('offlineCountdown').textContent = 'Újracsatlakozás...';
       if (isMqttMode) {
-        connectWledMqtt();
+        if (mqttConnected) refreshMqttRetainedState();
+        else connectWledMqtt();
         return;
       }
       connectWledWs();
@@ -3625,6 +3664,13 @@
       }
     }, 2500);
 
+    // Periodic MQTT retained state refresh (every 8s when visible & idle)
+    setInterval(() => {
+      if (!isMqttMode || !mqttConnected) return;
+      if (document.visibilityState !== 'visible' || activePointerLocks > 0 || Date.now() < ignoreIncomingUntil) return;
+      refreshMqttRetainedState();
+    }, 8000);
+
     setInterval(() => {
       if ($('offlineScreen').classList.contains('visible')) {
         retrySecLeft--;
@@ -3632,7 +3678,7 @@
           retrySecLeft = 3;
           if (isMqttMode) {
             if (!mqttClient || !mqttConnected) connectWledMqtt();
-            else publishWledMqtt({ v: true });
+            else refreshMqttRetainedState();
           } else {
             fetchWledHttpState();
             if (!wledWs || wledWs.readyState > 1) connectWledWs();
@@ -3649,7 +3695,7 @@
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
         if (isMqttMode) {
-          if (mqttConnected) publishWledMqtt({ v: true });
+          if (mqttConnected) refreshMqttRetainedState();
           else connectWledMqtt();
           return;
         }
