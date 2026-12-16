@@ -1333,6 +1333,7 @@
           <span class="state-tag" id="tagHyperion">Inaktív</span>
         </div>
 
+        <div id="mqttHypNote" style="display:none;font-size:12px;color:var(--muted);line-height:1.45;">TV Ambilight állapota a WLED-ből szinkronizálva. A fényerő és a ki/bekapcsolás működik; a Hyperion kapcsolók (Simítás, Blackbar) csak helyi Wi-Fi-n érhetők el.</div>
         <div class="card-body" id="bodyHyperion">
           <div class="tv-controls">
             <button type="button" id="swLed" class="comp-btn" onclick="toggleHypComp('LEDDEVICE')">
@@ -1836,6 +1837,8 @@
 
       setCardDisabled('cardHyperion', 'bodyHyperion', 'tagHyperion', activeMode !== 'hyperion' && !hypWaitForImage, hypTag);
       setCardDisabled('cardWled', 'bodyWled', 'tagWled', activeMode === 'hyperion');
+      if ($('bodyHyperion')) $('bodyHyperion').style.display = isMqttMode ? 'none' : '';
+      if ($('mqttHypNote')) $('mqttHypNote').style.display = isMqttMode ? 'block' : 'none';
     }
 
     function applyModeUI(mode, skipBriUpdate = false) {
@@ -2134,12 +2137,22 @@
 
       if (mode === 'hyperion') {
         if (isMqttMode) {
-          publishWledMqtt({ lor: 0 });
-          if (wledLive) {
-            activeMode = 'hyperion';
-            applyModeUI('hyperion', false);
-            saveUnifiedState({ mode: 'hyperion' });
-          }
+          const saved = loadUnifiedState();
+          const restoreBri = masterBriPct > 0 ? masterBriPct : (lastWledBriPct > 0 ? lastWledBriPct : saved.lastNonZeroBriPct);
+          masterBriPct = restoreBri;
+          lastWledBriPct = restoreBri;
+          isSystemOn = true;
+          activeMode = 'hyperion';
+          saveUnifiedState({ mode: 'hyperion', masterBriPct: restoreBri });
+          renderPowerBtn();
+          applyModeUI('hyperion', true);
+          updateBriUI(restoreBri, true);
+          await sendWledImmediate({
+            on: true,
+            lor: 0,
+            bri: pctToWledBri(restoreBri),
+            tt: getTransitionTenths(true)
+          });
           showToast('TV (Ambilight) mód engedélyezve');
           return true;
         }
@@ -2222,6 +2235,15 @@
         sendHyp({ command: 'componentstate', componentstate: { component: 'LEDDEVICE', state: false } });
       }
 
+      if (isMqttMode) {
+        await sendWledImmediate({
+          on: false,
+          lor: 1,
+          tt: getTransitionTenths(true)
+        });
+        return;
+      }
+
       if (curBri <= 20) {
         await sendWledImmediate({
           on: false,
@@ -2261,7 +2283,7 @@
         const saved = loadUnifiedState();
         const restoreBri = lastWledBriPct > 0 ? lastWledBriPct : (cfg.lastBriPct || saved.lastNonZeroBriPct);
         masterBriPct = restoreBri;
-        if (activeMode === 'hyperion' && hypOnline) {
+        if (activeMode === 'hyperion' && (hypOnline || isMqttMode)) {
           await switchMode('hyperion');
         } else {
           await switchMode('wled');
@@ -2284,6 +2306,35 @@
       }
 
       if (activeMode === 'hyperion') {
+        if (isMqttMode) {
+          if (pct === 0) {
+            await powerOffAll();
+            return;
+          }
+          manualOff = false;
+          cancelOffFade();
+          isSystemOn = true;
+          lastWledBriPct = pct;
+          cfg.lastBriPct = pct;
+          renderPowerBtn();
+          updateBriUI(pct, isDiscrete);
+          const rawBri = pctToWledBri(pct);
+          lastWledRawBri = rawBri;
+          const payload = {
+            on: true,
+            lor: 0,
+            bri: rawBri,
+            tt: getTransitionTenths(isDiscrete)
+          };
+          if (isDiscrete) {
+            payload.transition = getTransitionTenths(true);
+            scheduleRemoteCfgSave();
+            await sendWledImmediate(payload);
+          } else {
+            sendWledRealtime(payload);
+          }
+          return;
+        }
         updateBriUI(pct, isDiscrete);
         if (!isSystemOn && pct > 0) {
           await switchMode('hyperion');
