@@ -1333,7 +1333,7 @@
           <span class="state-tag" id="tagHyperion">Inaktív</span>
         </div>
 
-        <div id="mqttHypNote" style="display:none;font-size:12px;color:var(--muted);line-height:1.45;">TV Ambilight állapota a WLED-ből szinkronizálva. A fényerő és a ki/bekapcsolás működik; a Hyperion kapcsolók (Simítás, Blackbar) csak helyi Wi-Fi-n érhetők el.</div>
+        <div id="mqttHypNote" style="display:none;font-size:12px;color:var(--muted);line-height:1.45;">A TV ki van kapcsolva (Hyperion offline). Amint bekapcsolod a TV-t, a vezérlés automatikusan megjelenik.</div>
         <div class="card-body" id="bodyHyperion">
           <div class="tv-controls">
             <button type="button" id="swLed" class="comp-btn" onclick="toggleHypComp('LEDDEVICE')">
@@ -1828,19 +1828,30 @@
       }
     }
 
+    function isMqttTvAvailable() {
+      return Boolean(hypOnline && (wledLive || hypHasActiveSource));
+    }
+
     function updateModeStatusLabels() {
+      if (isMqttMode) {
+        const tvAvail = isMqttTvAvailable();
+        const hypTag = !tvAvail ? 'TV offline' : (activeMode === 'hyperion' ? 'Aktív' : 'Inaktív');
+        setCardDisabled('cardHyperion', 'bodyHyperion', 'tagHyperion', !tvAvail || activeMode !== 'hyperion', hypTag);
+        setCardDisabled('cardWled', 'bodyWled', 'tagWled', activeMode === 'hyperion');
+        if ($('bodyHyperion')) $('bodyHyperion').style.display = tvAvail ? '' : 'none';
+        if ($('mqttHypNote')) $('mqttHypNote').style.display = tvAvail ? 'none' : 'block';
+        return;
+      }
+
       const hypWaiting = hypWaitForImage || (activeMode === 'hyperion' && isSystemOn && !wledLive && !(hypHasActiveSource && hypHasRealImage));
-      const hypTag = (isMqttMode && !hypOnline)
-        ? (wledLive ? 'Aktív (TV)' : 'TV offline (MQTT)')
-        : ((activeMode !== 'hyperion' && !hypWaitForImage)
-          ? 'Inaktív'
-          : (!hypOnline ? 'TV offline' : (hypWaiting ? 'Várakozás TV képre...' : 'Aktív')));
+      const hypTag = (activeMode !== 'hyperion' && !hypWaitForImage)
+        ? 'Inaktív'
+        : (!hypOnline ? 'TV offline' : (hypWaiting ? 'Várakozás TV képre...' : 'Aktív'));
 
       setCardDisabled('cardHyperion', 'bodyHyperion', 'tagHyperion', activeMode !== 'hyperion' && !hypWaitForImage, hypTag);
       setCardDisabled('cardWled', 'bodyWled', 'tagWled', activeMode === 'hyperion');
-      const hideHypBody = isMqttMode && !hypOnline;
-      if ($('bodyHyperion')) $('bodyHyperion').style.display = hideHypBody ? 'none' : '';
-      if ($('mqttHypNote')) $('mqttHypNote').style.display = hideHypBody ? 'block' : 'none';
+      if ($('bodyHyperion')) $('bodyHyperion').style.display = '';
+      if ($('mqttHypNote')) $('mqttHypNote').style.display = 'none';
     }
 
     function applyModeUI(mode, skipBriUpdate = false) {
@@ -2149,8 +2160,12 @@
 
       if (mode === 'hyperion') {
         if (isMqttMode) {
+          if (!isMqttTvAvailable()) {
+            showToast('TV (Hyperion) jelenleg offline');
+            return false;
+          }
           const saved = loadUnifiedState();
-          const restoreBri = hypOnline && hypBri > 0
+          const restoreBri = hypBri > 0
             ? hypBri
             : (masterBriPct > 0 ? masterBriPct : (lastWledBriPct > 0 ? lastWledBriPct : saved.lastNonZeroBriPct));
           masterBriPct = restoreBri;
@@ -2161,23 +2176,14 @@
           renderPowerBtn();
           applyModeUI('hyperion', true);
           updateBriUI(restoreBri, true);
-          if (hypOnline) {
-            sendHyp({ command: 'componentstate', componentstate: { component: 'LEDDEVICE', state: true } });
-            sendHyp({ command: 'adjustment', adjustment: { brightness: restoreBri } });
-            await sendWledImmediate({
-              on: true,
-              lor: 0,
-              bri: 255,
-              tt: getTransitionTenths(true)
-            });
-          } else {
-            await sendWledImmediate({
-              on: true,
-              lor: 0,
-              bri: pctToWledBri(restoreBri),
-              tt: getTransitionTenths(true)
-            });
-          }
+          sendHyp({ command: 'componentstate', componentstate: { component: 'LEDDEVICE', state: true } });
+          sendHyp({ command: 'adjustment', adjustment: { brightness: restoreBri } });
+          await sendWledImmediate({
+            on: true,
+            lor: 0,
+            bri: 255,
+            tt: getTransitionTenths(true)
+          });
           showToast('TV (Ambilight) mód engedélyezve');
           return true;
         }
@@ -2308,7 +2314,7 @@
         const saved = loadUnifiedState();
         const restoreBri = lastWledBriPct > 0 ? lastWledBriPct : (cfg.lastBriPct || saved.lastNonZeroBriPct);
         masterBriPct = restoreBri;
-        if (activeMode === 'hyperion' && (hypOnline || isMqttMode)) {
+        if (activeMode === 'hyperion' && (isMqttMode ? isMqttTvAvailable() : hypOnline)) {
           await switchMode('hyperion');
         } else {
           await switchMode('wled');
@@ -2461,7 +2467,7 @@
       wledOn = isWledOnNow;
       setPillStatus('wledPill', isLiveNow ? 'live' : 'ok');
       if (isMqttMode) {
-        setPillStatus('hypPill', !hypOnline ? 'warn' : (isLiveNow ? 'live' : 'ok'));
+        setPillStatus('hypPill', isMqttTvAvailable() ? (isLiveNow ? 'live' : 'ok') : 'warn');
       }
       updateModeStatusLabels();
 
@@ -2503,7 +2509,7 @@
       }
 
       if (activeMode === 'hyperion') {
-        if (hypOnline && hypComps.LEDDEVICE && hypHasActiveSource) {
+        if ((isMqttMode ? isMqttTvAvailable() : hypOnline) && hypComps.LEDDEVICE && hypHasActiveSource) {
           isSystemOn = true;
           renderPowerBtn();
           masterBriPct = hypBri;
@@ -2522,7 +2528,7 @@
       isSystemOn = isWledOnNow;
       renderPowerBtn();
 
-      if (activeMode !== 'wled' && !hypComps.LEDDEVICE) {
+      if (activeMode !== 'wled' && (isMqttMode ? !isMqttTvAvailable() : !hypComps.LEDDEVICE)) {
         applyModeUI('wled', true);
         saveUnifiedState({ mode: 'wled' });
       }
@@ -2982,7 +2988,13 @@
                     }
                   }
                 }
-                setPillStatus('hypPill', wledLive ? 'live' : 'ok');
+                const tvAvail = isMqttTvAvailable();
+                setPillStatus('hypPill', tvAvail ? (wledLive ? 'live' : 'ok') : 'warn');
+                if (!tvAvail && activeMode === 'hyperion' && !manualOff && wledOnline) {
+                  applyModeUI('wled', true);
+                  saveUnifiedState({ mode: 'wled' });
+                  publishWledMqtt({ v: true });
+                }
                 updateModeStatusLabels();
               }
             } catch {}
