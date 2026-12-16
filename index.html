@@ -1614,6 +1614,7 @@
     let mqttStatusText = '';
     let pendingMqttCfgSync = false;
     let hypMqttStatus = '';
+    let mqttTvLostAt = 0;
     let wledWs = null;
     let wledWsTimer = null;
     let wledOnline = false;
@@ -2336,6 +2337,16 @@
         sendHypBriRealtime(pct);
       }
 
+      if (isMqttMode && activeMode === 'hyperion') {
+        mqttTvLostAt = Date.now();
+        hypOnline = false;
+        hypMqttStatus = 'offline';
+        hypHasActiveSource = false;
+        hypComps.LEDDEVICE = false;
+        setPillStatus('hypPill', 'warn');
+        renderHypSwitches();
+      }
+
       if (activeMode === 'hyperion') {
         if (isMqttMode && !hypOnline) {
           if (pct === 0) {
@@ -2484,6 +2495,8 @@
 
       if (isLiveNow) {
         if (hypWaitForImage && !hypHasRealImage) return;
+        mqttTvLostAt = 0;
+        if (isMqttMode && hypMqttStatus === 'offline') hypMqttStatus = '';
         manualOff = false;
         isSystemOn = true;
         renderPowerBtn();
@@ -2506,6 +2519,16 @@
         }
         updateBriUI(masterBriPct, false);
         return;
+      }
+
+      if (isMqttMode && activeMode === 'hyperion') {
+        mqttTvLostAt = Date.now();
+        hypOnline = false;
+        hypMqttStatus = 'offline';
+        hypHasActiveSource = false;
+        hypComps.LEDDEVICE = false;
+        setPillStatus('hypPill', 'warn');
+        renderHypSwitches();
       }
 
       if (activeMode === 'hyperion') {
@@ -2757,7 +2780,7 @@
     function refreshMqttRetainedState() {
       if (!isMqttMode || !mqttClient || !mqttConnected || !cfg.mqttTopic) return;
       const topic = cfg.mqttTopic.replace(/\/+$/, '');
-      const topics = [`${topic}/status`, `${topic}/v`, `${topic}/hyp/status`, `${topic}/hyp/state`];
+      const topics = [`${topic}/status`, `${topic}/v`];
       try {
         mqttClient.unsubscribe(topics, () => {
           if (mqttClient && mqttConnected) {
@@ -2930,6 +2953,7 @@
 
           if (msgTopic === `${topic}/hyp/status`) {
             const st = payload.trim().toLowerCase();
+            if (st === 'online' && !wledLive && (Date.now() - mqttTvLostAt < 12000)) return;
             hypChecked = true;
             hypMqttStatus = st;
             if (st === 'online') {
@@ -2953,6 +2977,7 @@
 
           if (msgTopic === `${topic}/hyp/state`) {
             if (hypMqttStatus === 'offline') return;
+            if (!wledLive && (Date.now() - mqttTvLostAt < 12000)) return;
             try {
               const st = JSON.parse(payload);
               if (st && typeof st === 'object') {
@@ -3861,12 +3886,12 @@
       }
     }, 2500);
 
-    // Periodic MQTT retained state refresh (every 8s when visible & idle)
+    // Periodic MQTT retained state refresh (every 3s when visible & idle)
     setInterval(() => {
       if (!isMqttMode || !mqttConnected) return;
       if (document.visibilityState !== 'visible' || activePointerLocks > 0 || Date.now() < ignoreIncomingUntil) return;
       refreshMqttRetainedState();
-    }, 8000);
+    }, 3000);
 
     setInterval(() => {
       if ($('offlineScreen').classList.contains('visible')) {
