@@ -1248,11 +1248,11 @@
         </label>
         <div class="field">
           <label for="inMqttWsUrl">MQTT WebSocket URL</label>
-          <input id="inMqttWsUrl" type="text" placeholder="wss://mqtt.flespi.io:443" />
+          <input id="inMqttWsUrl" type="text" placeholder="wss://broker.emqx.io:8084/mqtt" />
         </div>
         <div class="field">
           <label for="inMqttTopic">WLED Device Topic</label>
-          <input id="inMqttTopic" type="text" placeholder="wled/49e8c0" />
+          <input id="inMqttTopic" type="text" placeholder="wled/z9k4m7x2p8" />
         </div>
         <div class="field">
           <label for="inMqttUser">MQTT Felhasználónév / Token</label>
@@ -1490,8 +1490,8 @@
       briGamma: 1.8,
       customSwatches: [],
       mqttEnabled: false,
-      mqttWsUrl: 'wss://mqtt.flespi.io:443',
-      mqttTopic: 'wled/49e8c0',
+      mqttWsUrl: 'wss://broker.emqx.io:8084/mqtt',
+      mqttTopic: 'wled/z9k4m7x2p8',
       mqttUser: '',
       mqttPass: ''
     };
@@ -2654,6 +2654,8 @@
       $('pwrReadout').textContent = 'MQTT Felhő';
 
       mqttStatusText = 'MQTT: Kapcsolódás...';
+      wledOnline = false;
+      wledChecked = false;
       evaluateOfflineOverlay();
       disconnectWledMqtt();
 
@@ -2695,9 +2697,10 @@
           });
           setTimeout(() => {
             if (mqttClient === client && mqttConnected && !wledChecked) {
-              wledOnline = true;
+              wledOnline = false;
               wledChecked = true;
-              setPillStatus('wledPill', 'ok');
+              mqttStatusText = 'MQTT csatlakozva, várakozás ESP32-re...';
+              setPillStatus('wledPill', 'warn');
               evaluateOfflineOverlay();
             }
           }, 2500);
@@ -2814,8 +2817,8 @@
       const topic = $('inMqttTopic').value.trim().replace(/\/+$/, '') || cfg.mqttTopic;
       const user = $('inMqttUser').value.trim();
       const pass = $('inMqttPass').value;
-      if (!user && !pass) {
-        showToast('Előbb add meg az MQTT tokent / felhasználót');
+      if (!wsUrl || !topic) {
+        showToast('Add meg az MQTT WebSocket URL-t és a Topicot');
         return;
       }
       if (location.protocol === 'file:') {
