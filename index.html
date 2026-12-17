@@ -1444,8 +1444,8 @@
     // =========================================================================
     // CONFIG & PERSISTENT STATE
     // =========================================================================
-    const CFG_KEY = 'ambilight_panel_cfg_v4';
-    const PREV_CFG_KEYS = ['ambilight_panel_cfg_v3', 'ambilight_panel_cfg_v2'];
+    const CFG_KEY = 'ambilight_panel_cfg_v5';
+    const PREV_CFG_KEYS = ['ambilight_panel_cfg_v4', 'ambilight_panel_cfg_v3', 'ambilight_panel_cfg_v2'];
     const STATE_KEY = 'ambilight_panel_state_v2';
     const BOOT_PRESET_ID = 16;
     const WLED_COL_GAMMA = 2.2;
@@ -1462,25 +1462,26 @@
     const DEFAULT_CFG = {
       hypIp: '192.168.1.72',
       hypPort: 8090,
-      transitionSec: 1.5,
+      transitionSec: 0.8,
       lastBriPct: 65,
       calR: 1.00,
       calG: 0.72,
       calB: 0.56,
       briGamma: 1.8,
       customSwatches: [],
-      mqttEnabled: false,
+      mqttEnabled: true,
       mqttWsUrl: 'wss://broker.emqx.io:8084/mqtt',
       mqttTopic: 'wled/z9k4m7x2p8',
       mqttUser: '',
-      mqttPass: ''
+      mqttPass: '',
+      homePublicIp: ''
     };
 
     function loadLocalCfg() {
       try {
-        const rawV4 = localStorage.getItem(CFG_KEY);
-        if (rawV4) {
-          return sanitizeCfg({ ...DEFAULT_CFG, ...JSON.parse(rawV4) });
+        const rawV5 = localStorage.getItem(CFG_KEY);
+        if (rawV5) {
+          return sanitizeCfg({ ...DEFAULT_CFG, ...JSON.parse(rawV5) });
         }
         for (const oldKey of PREV_CFG_KEYS) {
           const rawOld = localStorage.getItem(oldKey);
@@ -1489,7 +1490,8 @@
             const migrated = sanitizeCfg({
               ...DEFAULT_CFG,
               ...old,
-              transitionSec: oldKey === 'ambilight_panel_cfg_v2' ? 1.5 : (old.transitionSec ?? 1.5),
+              transitionSec: 0.8,
+              mqttEnabled: true,
               briGamma: 1.8
             });
             localStorage.setItem(CFG_KEY, JSON.stringify(migrated));
@@ -1525,7 +1527,8 @@
           ? raw.mqttTopic.trim().replace(/\/+$/, '')
           : DEFAULT_CFG.mqttTopic,
         mqttUser: (typeof raw.mqttUser === 'string') ? raw.mqttUser.trim() : '',
-        mqttPass: (typeof raw.mqttPass === 'string') ? raw.mqttPass : ''
+        mqttPass: (typeof raw.mqttPass === 'string') ? raw.mqttPass : '',
+        homePublicIp: (typeof raw.homePublicIp === 'string') ? raw.homePublicIp.trim() : ''
       };
     }
 
@@ -1615,6 +1618,7 @@
     let pendingMqttCfgSync = false;
     let hypMqttStatus = '';
     let mqttTvLostAt = 0;
+    let browserPublicIp = '';
     let wledWs = null;
     let wledWsTimer = null;
     let wledOnline = false;
@@ -2698,14 +2702,48 @@
       return false;
     }
 
-    function shouldUseMqttMode() {
-      if (!cfg.mqttEnabled || !cfg.mqttWsUrl || !cfg.mqttTopic) return false;
-      if (importedMqttFromHash) return true;
-      if (location.protocol === 'file:') return true;
+    function isForcedMqttQuery() {
       try {
         const sp = new URLSearchParams(location.search);
         if (sp.get('mqtt') === '1') return true;
       } catch {}
+      return false;
+    }
+
+    async function fetchBrowserPublicIp() {
+      const c = new AbortController();
+      const t = setTimeout(() => c.abort(), 1500);
+      try {
+        const res = await fetch('https://api.ipify.org?format=json', { cache: 'no-store', signal: c.signal });
+        clearTimeout(t);
+        if (!res.ok) return '';
+        const data = await res.json();
+        if (data && typeof data.ip === 'string' && data.ip.trim()) {
+          browserPublicIp = data.ip.trim();
+          return browserPublicIp;
+        }
+      } catch {
+        clearTimeout(t);
+      }
+      return '';
+    }
+
+    function maybeRedirectToLan() {
+      if (isPrivateOrLocalHost(location.hostname) || location.protocol === 'file:' || isForcedMqttQuery()) {
+        return false;
+      }
+      if (browserPublicIp && cfg.homePublicIp && browserPublicIp === cfg.homePublicIp) {
+        location.replace('http://192.168.1.79/panel.html');
+        return true;
+      }
+      return false;
+    }
+
+    function shouldUseMqttMode() {
+      if (!cfg.mqttEnabled || !cfg.mqttWsUrl || !cfg.mqttTopic) return false;
+      if (importedMqttFromHash) return true;
+      if (location.protocol === 'file:') return true;
+      if (isForcedMqttQuery()) return true;
       if (!isPrivateOrLocalHost(location.hostname)) return true;
       return false;
     }
@@ -2981,6 +3019,11 @@
             try {
               const st = JSON.parse(payload);
               if (st && typeof st === 'object') {
+                if (typeof st.publicIp === 'string' && st.publicIp.trim() && st.publicIp.trim() !== cfg.homePublicIp) {
+                  cfg.homePublicIp = st.publicIp.trim();
+                  persistLocalCfg();
+                  if (maybeRedirectToLan()) return;
+                }
                 hypOnline = true;
                 hypChecked = true;
                 if (st.components) {
@@ -3950,9 +3993,20 @@
       updateBriUI(masterBriPct, false);
 
       if (shouldUseMqttMode()) {
+        if (!isForcedMqttQuery() && !isPrivateOrLocalHost(location.hostname) && location.protocol !== 'file:') {
+          await fetchBrowserPublicIp();
+          if (maybeRedirectToLan()) return;
+        }
         await connectWledMqtt();
         return;
       }
+
+      fetchBrowserPublicIp().then(ip => {
+        if (ip && ip !== cfg.homePublicIp) {
+          cfg.homePublicIp = ip;
+          persistLocalCfg();
+        }
+      });
 
       await detectProxyMode();
       await loadRemoteCfg();
